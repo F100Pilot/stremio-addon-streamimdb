@@ -3,6 +3,7 @@ const axios = require('axios');
 const { slowSources } = require('./stream_probe');
 const { checkVixsrc } = require('./datacenter_scraper');
 const { subStats } = require('./sub_fetch');
+const { searchStats } = require('./subtitles_os');
 let nodemailer;
 try { nodemailer = require('nodemailer'); } catch { nodemailer = null; }
 
@@ -277,7 +278,7 @@ function getHealthStatus() {
     lastMessage: lastMsg,
     sources: lastDetail,
     vixsrcDiag: vixDiag,
-    legendas: subStats(),
+    legendas: { pesquisa: searchStats(), ficheiros: subStats() },
     checkInterval: Math.floor(CHECK_INTERVAL / 1000),
     telegram: TG_TOKEN ? 'configurado' : 'não configurado',
     email: getMailer() ? 'configurado' : 'não configurado',

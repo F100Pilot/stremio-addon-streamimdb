@@ -293,6 +293,23 @@ function vidlinkProxyUrl(fileUrl, headers) {
   return `${VIDLINK_PROXY}/mp${u.pathname}?${[kept.join('&'), extra].filter(Boolean).join('&')}`;
 }
 
+// Legendas do próprio Vidlink (`stream.captions`): são as do ficheiro que está a
+// tocar, logo em sincronia. Aceita lista ou mapa, com os nomes de campo usuais.
+function vidlinkCaptions(stream) {
+  const raw = stream && stream.captions;
+  const lista = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : [];
+  const vistos = new Set();
+  const out = [];
+  for (const c of lista) {
+    const url = c && (c.url || c.file || c.src);
+    if (!/^https?:/.test(url || '') || vistos.has(url)) continue;
+    vistos.add(url);
+    out.push({ url, lang: normalizeLang(c.language || c.lang || c.label), referer: VIDLINK_REF + '/' });
+  }
+  console.log(`[dc:vidlink] ${out.length} legenda(s) própria(s)`);
+  return out;
+}
+
 async function tryVidlink(tmdbId, type, season, episode) {
   try {
     // Passo 1: encriptar o TMDB id
@@ -330,7 +347,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
       const q = playlist.match(/_(\d{3,4})_(?:h26[45]|hevc|avc)/i);
       const quality = q ? `${q[1]}p` : 'Auto';
       console.log(`[dc:vidlink] ✓ DASH ${quality}: ${mpd.substring(0, 70)}...`);
-      return [{ url: mpd, quality, kind: 'dash', proxyable: true, referer: VIDLINK_REF + '/' }];
+      return [{ url: mpd, quality, kind: 'dash', proxyable: true, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
     }
 
     // Formato novo (Out/2026): em vez de `playlist` (HLS) vem `type:"file"` com
@@ -346,7 +363,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
       if (!opts.length) { console.log('[dc:vidlink] qualities sem URL utilizável'); return null; }
       const best = opts[0];
       console.log(`[dc:vidlink] ✓ ficheiro ${best.q}p (${opts.map(o => o.q).join('/')}): ${best.url.substring(0, 70)}...`);
-      return [{ url: best.url, quality: `${best.q}p`, kind: 'file', proxyable: true, referer: VIDLINK_REF + '/' }];
+      return [{ url: best.url, quality: `${best.q}p`, kind: 'file', proxyable: true, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
     }
     if (!playlist) {
       console.log('[dc:vidlink] sem playlist — resposta:', JSON.stringify(res.data).slice(0, 160));
@@ -367,7 +384,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
 
     // proxyable:true — ver nota em tryVixsrc: na branch Server o nosso proxy
     // tem o IP residencial bom, por isso serve melhor de intermediário.
-    return [{ url: playlist, quality, proxyable: true, referer: VIDLINK_REF + '/' }];
+    return [{ url: playlist, quality, proxyable: true, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
   } catch (e) {
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;
@@ -435,4 +452,4 @@ async function checkVixsrc(tmdbId) {
   return { ok: !!(r && r.length), diag: vixDiag };
 }
 
-module.exports = { fetchFromDatacenterSources, vidlinkProxyUrl, vidlinkDashUrl, checkVixsrc, parseVixPage, vixMasterUrl };
+module.exports = { vidlinkCaptions, fetchFromDatacenterSources, vidlinkProxyUrl, vidlinkDashUrl, checkVixsrc, parseVixPage, vixMasterUrl };

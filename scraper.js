@@ -3,7 +3,7 @@ const axios = require('axios');
 const { convertImdbToTmdb } = require('./tmdb');
 const { fetchFromDatacenterSources } = require('./datacenter_scraper');
 const { resolveWithBrowser } = require('./browser_resolver');
-const { fetchSubtitlesForRelease } = require('./subtitles_os');
+const { fetchExternalSubtitles } = require('./subtitles_os');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
 
 const AUDIO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
@@ -121,27 +121,21 @@ async function annotateStreams(streams, originalLanguage = null) {
     s.audioLangs?.includes('en') || s.audioInferred || s.audioUnknown || !s.audioLangs?.length);
 }
 
-// Acrescenta legendas externas aos streams que não têm nenhumas.
-//
-// Deliberadamente conservador: quem já traz legendas (VixSrc, do próprio
-// manifesto) fica intacto, porque essas estão garantidamente em sincronia.
+// Junta legendas externas. As da própria fonte (VixSrc) ficam primeiro e
+// intactas, porque estão garantidamente em sincronia; das externas só entram as
+// línguas que a fonte não traz — a VixSrc muitas vezes não tem português.
 // Qualquer falha aqui é engolida — legendas são um extra, não podem impedir
 // o stream de ser devolvido.
+const SUB_ISO1 = { por: 'pt', pob: 'pt-br', eng: 'en' };
 async function addExternalSubtitles(streams, imdbId, type, season, episode) {
-  const semLegendas = streams.filter(s => !s.subtitles || !s.subtitles.length);
-  if (!semLegendas.length) return;
-
-  for (const s of semLegendas) {
-    try {
-      const subs = await fetchSubtitlesForRelease(imdbId, type, season, episode, s.releaseName);
-      if (subs.length) {
-        s.subtitles = subs;
-        s.subsExternal = true; // usado no título para assinalar a origem
-        console.log(`[scraper] ${subs.length} legenda(s) externa(s) para ${s.source || '?'}`);
-      }
-    } catch (e) {
-      console.log(`[scraper] legendas externas falharam (${s.source || '?'}): ${e.message}`);
-    }
+  const subs = await fetchExternalSubtitles(imdbId, type, season, episode);
+  if (!subs.length) return;
+  for (const s of streams) {
+    const tem = new Set((s.subtitles || []).map(t => String(t.lang || '').toLowerCase()));
+    const novas = subs.filter(x => !tem.has(x.lang) && !tem.has(SUB_ISO1[x.lang]));
+    if (!novas.length) continue;
+    s.subtitles = [...(s.subtitles || []), ...novas];
+    console.log(`[scraper] ${novas.length} legenda(s) externa(s) para ${s.source || '?'}`);
   }
 }
 

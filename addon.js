@@ -52,6 +52,20 @@ function makeDashProxyUrl(mpdUrl, referer, maxH) {
   return `${SERVER_BASE}/dash/${token}.mpd`;
 }
 
+// O Stremio só reconhece (e agrupa/pré-selecciona) línguas em ISO 639-2: com
+// "pt" ou "en" a legenda aparece com o código em bruto ou fora do sítio.
+const ISO1_TO_ISO3 = {
+  en: 'eng', pt: 'por', 'pt-pt': 'por', 'pt-br': 'pob', es: 'spa', fr: 'fre', de: 'ger',
+  it: 'ita', nl: 'dut', ru: 'rus', ar: 'ara', tr: 'tur', pl: 'pol', ro: 'rum', ja: 'jpn',
+  ko: 'kor', zh: 'chi', hi: 'hin', sv: 'swe', da: 'dan', no: 'nor', nb: 'nor', fi: 'fin',
+  cs: 'cze', el: 'gre', hu: 'hun', he: 'heb', uk: 'ukr', bg: 'bul', hr: 'hrv', sk: 'slo',
+  id: 'ind', ms: 'may', th: 'tha', vi: 'vie',
+};
+function toIso3(lang) {
+  const l = String(lang || 'und').toLowerCase();
+  return ISO1_TO_ISO3[l] || l;
+}
+
 function makeSubProxyUrl(subUrl, referer) {
   const token = sign({ u: subUrl, r: referer });
   return `${SERVER_BASE}/sub/${token}.vtt`;
@@ -137,7 +151,7 @@ builder.defineStreamHandler(async (args) => {
         // streams está a tocar e servia sempre as mesmas.
         const seen = new Set();
         const subtitles = (s.subtitles || []).map((t, i) => {
-          const lang = t.lang || 'und';
+          const lang = toIso3(t.lang);
           // O `id` é o que o Stremio mostra na lista de legendas. Nas externas
           // inclui a % de correspondência ao release, para se perceber à
           // partida quais têm hipótese de estar em sincronia.

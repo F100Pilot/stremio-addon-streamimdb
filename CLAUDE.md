@@ -29,7 +29,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `diag_browser_stream.js` — disseca UMA resolução por browser (áudio, legendas, metaApi)
 - `diag_chain.js` — segue cadeias de embeds até ao m3u8
 - `subtitles_os.js` — legendas externas (OpenSubtitles) filtradas pelo release
-- `diag_os.js` — testa a procura de legendas por nome de release
+- `diag_geral.js [base]` — testa fontes, vídeo e legendas de vários títulos
 - `diag_quality.js` — porque é que fica em 720p: variantes anunciadas vs débito real
 - `diag_vixsrc_params.js` — o `h=1`/`b=1` do URL do master limitam a qualidade?
 - `diag_entrega.js` — o mesmo segmento por localhost vs túnel: onde se perde o débito
@@ -403,35 +403,22 @@ a tocar, pelo que servia sempre as legendas da primeira fonte que as tivesse
 (na prática, as do VixSrc por cima do vídeo do VidSrc → fora de sincronia).
 Por isso `resources` declara só `['stream']`.
 
-Uma fonte sem legendas próprias nunca herda as de outra. Em vez disso vai
-buscá-las ao OpenSubtitles, **filtradas pelo nome do release** (ver abaixo).
+Uma fonte nunca herda as legendas de outra. Primeiro vêm as da própria fonte
+(VixSrc: manifesto; Vidlink: `stream.captions`), que estão em sincronia; depois
+`addExternalSubtitles` junta só as línguas que faltam.
 
-### Legendas externas por nome de release (`subtitles_os.js`)
-O VidSrc não traz legendas nenhumas. Um addon de legendas genérico serve a
-primeira que encontra para o episódio, que quase nunca corresponde ao encode a
-tocar — foi essa a origem da dessincronização reportada.
-
-`subtitles_os.js` usa a API pública `rest.opensubtitles.org` (sem chave) e
-pontua cada candidata por **semelhança de tokens com o release** que estamos a
-servir (`releaseName`, vindo do `file_name` do `metaApi` do VidSrc: ex.
-`Chicago.Med.S01E01.1080p.WEB-DL.DD+5.1.H.264-SbR`). Tokens partilhados por
-todas as versões (S01E01, ano, artigos) são ignorados — o que pontua é o que
-distingue versões: grupo, fonte, resolução, codec.
-
-A percentagem aparece no nome da faixa no Stremio (`en · OpenSubtitles 100%`),
-para se saber à partida quais têm hipótese de estar em sincronia. Empates
-desempatam por número de downloads.
-
-Onde é chamado: `addExternalSubtitles` em `scraper.js`, **só** para streams com
-`subtitles` vazio. Todas as falhas são engolidas — legendas são um extra e
-nunca podem impedir o stream de ser devolvido. Desliga-se com
-`OPENSUBTITLES=off`.
+### Legendas externas (`subtitles_os.js`)
+Vêm do addon público do Stremio (`opensubtitles-v3.strem.io`, `SUBTITLES_ADDON`),
+sem chave. O download directo do OpenSubtitles tem protecção anti-robô desde
+Dez/2026 (401) e não se contorna. O addon não indica o release, por isso a
+sincronia não é garantida. Falhas são engolidas e contadas em `/health`
+(`health.legendas`). Desliga-se com `OPENSUBTITLES=off`.
 
 O proxy `/sub` descomprime o `.gz` do OpenSubtitles (`zlib.gunzipSync`, com
 `decompress: false` no axios para ele não expandir antes e verificação da
 assinatura `1f 8b` para o caso de vir já descomprimido).
 
-Diagnóstico: `node diag_os.js tt4655480 series 1 2 "<nome.do.release>"`.
+Diagnóstico: `node diag_geral.js`.
 
 - **Captura na fonte**:
   - `browser_resolver.js` — `default_subs` do `metaApi` (fontes em modo `chain`)
@@ -475,7 +462,7 @@ Diagnóstico: `node diag_os.js tt4655480 series 1 2 "<nome.do.release>"`.
 | `OPENSUBTITLES` | ligado; `off` desliga as legendas externas |
 | `OPENSUBTITLES_LANGS` | `por,pob,eng` (ISO 639-2; `pob` = PT-BR, o mais abundante) |
 | `OPENSUBTITLES_MAX` | `3` (candidatas por idioma) |
-| `OPENSUBTITLES_UA` | `TemporaryUserAgent` |
+| `SUBTITLES_ADDON` | `https://opensubtitles-v3.strem.io` (addon público de legendas; o download directo do OpenSubtitles tem anti-robô desde Dez/2026) |
 | `OPENSUBTITLES_TIMEOUT_MS` | `8000` |
 | `HEALTH_CHECK_INTERVAL_MS` | `300000` (5min) |
 | `ALERT_WEBHOOK` | — (Slack/Discord) |
