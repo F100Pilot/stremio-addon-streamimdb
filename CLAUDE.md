@@ -30,6 +30,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `diag_chain.js` — segue cadeias de embeds até ao m3u8
 - `subtitles_os.js` — legendas externas (OpenSubtitles) filtradas pelo release
 - `diag_geral.js [base]` — testa fontes, vídeo e legendas de vários títulos
+- `prefetch.js` — no play, adianta variante, áudio, chave e 1.os segmentos (`PREFETCH=off` desliga)
 - `diag_quality.js` — porque é que fica em 720p: variantes anunciadas vs débito real
 - `diag_vixsrc_params.js` — o `h=1`/`b=1` do URL do master limitam a qualidade?
 - `diag_entrega.js` — o mesmo segmento por localhost vs túnel: onde se perde o débito
@@ -272,7 +273,7 @@ mais depressa do que são consumidos.
 - **Só mede CDN → servidor.** O troço servidor → túnel → cliente é outro
   (`diag_entrega.js`). "ok" aqui não garante que não engasgue por upload.
 - **Latência:** a medição arranca logo que a fonte resolve, em paralelo com TMDB,
-  browser e legendas. No fim espera no máximo `STREAM_PROBE_WAIT_MS` (2s). Se não
+  browser e legendas. No fim espera no máximo `STREAM_PROBE_WAIT_MS` (0,7s). Se não
   acabou, o stream sai sem medição e a medição termina em segundo plano **nos
   mesmos objectos que estão na cache** — os pedidos seguintes reordenam já com ela.
   Com uma CDN lenta isto custa até ~2s na 1.ª abertura de cada título.

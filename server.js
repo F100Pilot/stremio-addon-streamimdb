@@ -21,6 +21,7 @@ const { getStatus, fetchVideoSource, invalidateCache, cacheKey, getMfCache } = r
 const { startHealthChecks, getHealthStatus } = require('./health');
 const { sign, verify } = require('./proxy_token');
 const { fetchSubtitle } = require('./sub_fetch');
+const prefetch = require('./prefetch');
 
 const httpAgent  = new http.Agent({  keepAlive: true, maxSockets: 64 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
@@ -200,6 +201,7 @@ app.get('/health', (req, res) => {
     uptimeSeconds: Math.floor((Date.now() - START_TIME) / 1000),
     scraper: getStatus(),
     health: getHealthStatus(),
+    prefetch: prefetch.prefetchStats(),
     memory: {
       heapUsedMB: (mem.heapUsed / 1024 / 1024).toFixed(1),
       heapTotalMB: (mem.heapTotal / 1024 / 1024).toFixed(1),
@@ -512,7 +514,7 @@ app.all('/hls/:encoded.m3u8', async (req, res) => {
   }
 
   try {
-    upstream = await fetchManifest(manifestUrl, data.r);
+    upstream = await prefetch.takeManifest(manifestUrl) || await fetchManifest(manifestUrl, data.r);
   } catch (err) {
     console.error('[proxy/hls] upstream falhou:', err.message);
     const meta = parseRefererMeta(data.r);
@@ -543,17 +545,40 @@ app.all('/hls/:encoded.m3u8', async (req, res) => {
 
   // URL efectivo após redirects: URIs relativas (ex.: a chave AES "/storage/enc.key")
   // têm de resolver contra a CDN final, não contra o URL vixsrc.to original.
-  const effectiveUrl = upstream.request?.res?.responseUrl || upstream.request?.responseURL || manifestUrl;
+  const effectiveUrl = upstream.finalUrl || finalUrlOf(upstream, manifestUrl);
   const base = effectiveUrl.substring(0, effectiveUrl.lastIndexOf('/') + 1);
   const ref  = data.r || '';
   const body = rewriteManifest(upstream.data, effectiveUrl, base, ref, data.m);
-  console.log(`[proxy/hls] ✓ ${body.length} bytes`);
+  console.log(`[proxy/hls] ✓ ${body.length} bytes${upstream.finalUrl ? ' (pré-carregado)' : ''}`);
 
   res.set('Content-Type', 'application/x-mpegURL');
   res.set('Cache-Control', 'no-cache');
   res.set('Access-Control-Allow-Origin', '*');
   res.send(body);
+  prefetch.onManifestServed(String(upstream.data), effectiveUrl, ref, data.m, prefetchIO);
 });
+
+function finalUrlOf(r, url) {
+  return r.request?.res?.responseUrl || r.request?.responseURL || url;
+}
+// Como o prefetch.js vai à CDN: os mesmos cabeçalhos das rotas /hls e /seg.
+const prefetchIO = {
+  manifest: async (url, ref) => {
+    const r = await fetchManifest(url, ref);
+    return { status: r.status, data: r.data, finalUrl: finalUrlOf(r, url) };
+  },
+  media: async (url, ref, maxBytes) => {
+    const r = await axios.get(url, {
+      headers: {
+        'User-Agent': PROXY_UA, 'Accept-Encoding': 'identity',
+        ...(ref ? { Referer: ref, Origin: originFromReferer(ref) } : {}),
+      },
+      timeout: 20000, responseType: 'arraybuffer', maxRedirects: 5, maxContentLength: maxBytes,
+      httpAgent, httpsAgent,
+    });
+    return { data: Buffer.from(r.data), type: r.headers['content-type'] };
+  },
+};
 
 // Proxy an HLS segment (.ts / .aac / etc.): streams bytes from CDN with Referer.
 // On upstream failure (5xx/timeout/403), tries one refresh via scraper to get a
@@ -572,6 +597,17 @@ async function proxyMedia(req, res, label, defaultType, preset) {
   const data = preset || decodeProxy(req.params.encoded);
   if (!data?.u) { console.log(`[proxy/${label}] token inválido`); return res.status(400).send('Bad request'); }
   console.log(`[proxy/${label}] ⇢ ${req.method} ${data.u.substring(0, 80)}`);
+
+  if (label === 'seg' && req.method === 'GET' && !req.headers.range) {
+    const pronto = await prefetch.takeMedia(data.u);
+    if (pronto) {
+      res.set('Content-Type', pronto.type || defaultType);
+      res.set('Content-Length', String(pronto.data.length));
+      res.set('Accept-Ranges', 'bytes');
+      res.set('Access-Control-Allow-Origin', '*');
+      return res.end(pronto.data);
+    }
+  }
 
   const MAX_SEG_RETRIES = parseInt(process.env.MAX_SEG_RETRIES) || 1;
   let segmentUrl = data.u;

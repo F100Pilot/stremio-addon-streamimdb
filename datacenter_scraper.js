@@ -9,6 +9,7 @@
 // Ambas usam TMDB id, por isso convertemos IMDb → TMDB primeiro.
 const axios = require('axios');
 const { convertImdbToTmdb } = require('./tmdb');
+const prefetch = require('./prefetch');
 
 const TIMEOUT = 10000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
@@ -113,6 +114,8 @@ async function masterInfo(masterUrl, referer) {
       }
       if (subtitles.length) console.log(`[dc:vixsrc] ${subtitles.length} legenda(s) no master m3u8`);
     }
+    // O play pede este mesmo master a seguir: fica pronto no /hls (5 min, como a lista).
+    prefetch.putManifest(masterUrl, body, res.request?.res?.responseUrl, 5 * 60 * 1000);
     return { ok: true, status: 200, quality, subtitles, body };
   } catch (e) { console.log('[dc:vixsrc] masterInfo erro:', e.message); return { ok: false, status: e.code || 'erro', quality: null, subtitles: [], body: '' }; }
 }

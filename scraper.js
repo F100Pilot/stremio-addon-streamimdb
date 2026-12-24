@@ -156,7 +156,7 @@ async function addExternalSubtitles(streams, imdbId, type, season, episode) {
 // o stream sai sem medição e a medição termina em segundo plano: os objectos
 // são os mesmos que estão na cache, e os pedidos seguintes reordenam já com ela.
 // STREAM_PROBE_WAIT_MS=0 nunca espera (a 1.ª resposta sai sempre sem medição).
-const PROBE_WAIT_MS = Math.max(0, parseInt(process.env.STREAM_PROBE_WAIT_MS, 10) || 2000);
+const PROBE_WAIT_MS = Math.max(0, parseInt(process.env.STREAM_PROBE_WAIT_MS, 10) || 700);
 
 async function waitProbes(probes) {
   if (!probes.length) return;
