@@ -1,0 +1,64 @@
+'use strict';
+// Cronologia dos últimos arranques, para o /health.
+//
+// Medir do lado do servidor não explica um leitor que fica preso: aqui vê-se o
+// que CADA leitor pediu depois do play, quando, e se recebeu tudo — e portanto
+// em que passo parou. Sem IPs nem títulos; só o leitor (User-Agent) e os passos.
+const crypto = require('crypto');
+
+const MAX_PLAYS = 25;
+const MAX_STEPS = 24;
+const GAP_MS = 5 * 60 * 1000;
+const salt = crypto.randomBytes(8);
+const plays = [];                 // do mais recente para o mais antigo
+
+function who(req) {
+  const ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress || '';
+  return crypto.createHash('sha256').update(salt).update(ip).digest('hex').slice(0, 6);
+}
+
+function middleware(req, res, next) {
+  const rota = req.path.match(/^\/(hls|seg|sub|dash|dseg|file)\//)?.[1];
+  if (!rota) return next();
+  const agora = Date.now();
+  const quem = who(req);
+  const ua = String(req.headers['user-agent'] || '(sem)').slice(0, 60);
+  let play = plays.find(p => p.quem === quem && agora - p.ultimo < GAP_MS);
+
+  // Um master (token sem `b`, a base do manifesto pai) abre um arranque novo.
+  let master = rota === 'dash';
+  let detalhe = '';
+  if (rota !== 'dseg') {
+    try {
+      const t = JSON.parse(Buffer.from(req.path.split('/')[2].split('.')[0], 'base64url').toString());
+      if (rota === 'hls') {
+        master = !t.b;
+        detalhe = t.b ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
+      } else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
+    } catch { /* fica sem detalhe */ }
+  }
+  if (!play || (master && play.passos.length > 1)) {
+    play = { quem, inicio: agora, ultimo: agora, at: new Date(agora).toISOString().slice(11, 19), passos: [], mais: 0 };
+    plays.unshift(play);
+    if (plays.length > MAX_PLAYS) plays.pop();
+  }
+  play.ultimo = agora;
+  if (play.passos.length >= MAX_STEPS) { play.mais++; return next(); }
+
+  const passo = { t: +((agora - play.inicio) / 1000).toFixed(1), m: req.method, rota, detalhe: detalhe.trim(), ua };
+  if (req.headers.range) passo.range = req.headers.range;
+  play.passos.push(passo);
+  // `finish` = enviado por inteiro; `close` sem ele = o leitor desligou a meio.
+  res.on('close', () => {
+    passo.status = res.statusCode;
+    passo.dur = +((Date.now() - agora) / 1000).toFixed(1);
+    if (!res.writableFinished) passo.cortado = true;
+  });
+  next();
+}
+
+function recentPlays() {
+  return plays.map(({ quem, at, passos, mais }) => ({ quem, at, mais, passos }));
+}
+
+module.exports = { middleware, recentPlays };

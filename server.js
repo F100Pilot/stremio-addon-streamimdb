@@ -22,6 +22,7 @@ const { startHealthChecks, getHealthStatus } = require('./health');
 const { sign, verify } = require('./proxy_token');
 const { fetchSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
+const plays = require('./plays');
 
 const httpAgent  = new http.Agent({  keepAlive: true, maxSockets: 64 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
@@ -53,7 +54,11 @@ app.use(compression({
   filter: (req, res) => !req.path.startsWith('/seg') && compression.filter(req, res),
 }));
 
+app.use(plays.middleware);
 app.use(getRouter(addonInterface));
+
+// Os últimos arranques, passo a passo: onde é que cada leitor pára.
+app.get('/plays', (req, res) => res.json(plays.recentPlays()));
 
 app.get('/', (req, res) => {
   res.setHeader('content-type', 'text/html');
