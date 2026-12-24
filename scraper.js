@@ -3,7 +3,6 @@ const { web } = require('./net');
 const { UA } = require('./config');
 const { convertImdbToTmdb } = require('./tmdb');
 const { fetchFromDatacenterSources } = require('./datacenter_scraper');
-const { resolveWithBrowser } = require('./browser_resolver');
 const { fetchExternalSubtitles } = require('./subtitles_os');
 const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
@@ -52,7 +51,6 @@ function maxQualityLabel(m3u8) {
 // Lê o master m3u8 de cada stream, uma só vez, e anota:
 //   - `audioLangs` — códigos ISO das faixas #EXT-X-MEDIA:TYPE=AUDIO
 //   - `quality`    — resolução máxima, quando a fonte não a soube dizer
-// Devolve true se algum stream serve para quem quer inglês.
 //
 // Um master SEM faixas TYPE=AUDIO tem o áudio multiplexado no vídeo e a língua
 // não é legível no manifesto. Nesses casos usa-se o idioma original do título
@@ -60,8 +58,6 @@ function maxQualityLabel(m3u8) {
 // asterisco para não a fazer passar por leitura directa. É uma estimativa boa
 // para releases WEB-DL/BluRay originais, mas erra numa dobragem.
 async function annotateStreams(streams, originalLanguage = null) {
-  if (!streams || !streams.length) return false;
-
   await Promise.all(streams.map(async s => {
     if (!s || !s.url || s.audioLangs) return;
     s.audioLangs = [];
@@ -96,8 +92,7 @@ async function annotateStreams(streams, originalLanguage = null) {
       s.audioLangs = langs;
 
       // Qualidade máxima, da mesma leitura do master. Fontes que já a trazem
-      // (VixSrc calcula-a em masterInfo) ficam intactas; o VidSrc chega aqui
-      // com 'Auto' porque o resolver captura o URL da rede sem ler o conteúdo.
+      // (VixSrc calcula-a em masterInfo) ficam intactas.
       if (!s.quality || s.quality === 'Auto') {
         const q = maxQualityLabel(body);
         if (q) s.quality = q;
@@ -108,18 +103,10 @@ async function annotateStreams(streams, originalLanguage = null) {
       }
     } catch (e) {
       // Não conseguir ler não significa que o stream não preste: pode ser só a
-      // CDN a recusar-nos este pedido. Fica sem rótulo e marcado como
-      // "desconhecido" para não disparar o browser à toa.
+      // CDN a recusar-nos este pedido. Fica sem rótulo.
       console.log(`[scraper] leitura de áudio falhou (${s.source || '?'}): ${e.message}`);
-      s.audioUnknown = true;
     }
   }));
-
-  // Para decidir se vale a pena acordar o browser, um idioma inferido ou
-  // ilegível conta como "serve": inferência não é prova de que falta inglês, e
-  // lançar o Chromium com base nela seria pagar caro por um palpite.
-  return streams.some(s =>
-    s.audioLangs?.includes('en') || s.audioInferred || s.audioUnknown || !s.audioLangs?.length);
 }
 
 // Junta legendas externas. As da própria fonte (VixSrc) ficam primeiro e
@@ -152,7 +139,7 @@ async function addExternalSubtitles(streams, imdbId, type, season, episode) {
 
 // Quanto tempo, ao FIM da resolução, vale a pena esperar pelas medições de
 // débito. Elas começam logo que cada fonte resolve e correm em paralelo com o
-// resto (TMDB, browser, legendas), por isso normalmente já acabaram. Se não,
+// resto (TMDB, legendas), por isso normalmente já acabaram. Se não,
 // o stream sai sem medição e a medição termina em segundo plano: os objectos
 // são os mesmos que estão na cache, e os pedidos seguintes reordenam já com ela.
 // STREAM_PROBE_WAIT_MS=0 nunca espera (a 1.ª resposta sai sempre sem medição).
@@ -221,10 +208,6 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
   const fetchPromise = (async () => {
     const t0 = Date.now();
     const marca = etapa => console.log(`[tempo] ${key} · ${etapa}: ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-    // 1. datacenter_scraper (VixSrc, Vidlink) — só axios, mais rápido; URLs
-    // entregues directo ao cliente (proxyable:false), que tenta com o seu
-    // próprio IP residencial. Vale sempre a pena tentar primeiro: evita
-    // acordar o browser quando estas fontes resolvem.
     let dcStreams = null, partialList = false;
     try {
       dcStreams = await fetchFromDatacenterSources(imdbId, type, season, episode);
@@ -234,7 +217,7 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
     } catch (e) { console.log('[scraper] datacenter sources falhou:', e.message); }
 
     // Medição de débito por título. Arranca já, em paralelo com o que se segue
-    // (TMDB, browser, legendas) para não acrescentar latência à 1.ª reprodução.
+    // (TMDB, legendas) para não acrescentar latência à 1.ª reprodução.
     const probeLabel = cacheKey(imdbId, type, season, episode);
     const probes = [];
     if (dcStreams && dcStreams.length) probes.push(probeStreams(dcStreams, probeLabel));
@@ -246,31 +229,9 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
     try { origLang = (await convertImdbToTmdb(imdbId))?.originalLanguage || null; }
     catch (e) { console.log('[scraper] idioma original indisponível:', e.message); }
 
-    // 1b. Browser — só quando é preciso. A VixSrc é italiana e há títulos que
-    // só traz em ita/ger (ex.: Chicago Med); nesses casos vale a pena pagar o
-    // custo do Chromium para ter uma opção em inglês. Se as fontes rápidas já
-    // trazem inglês, o browser nem chega a arrancar.
-    //
-    // O `resolveVidsrc` foi substituído pelo `resolveWithBrowser`, que tenta
-    // uma lista de fontes em sequência em vez de só o vidsrc.in — o vidsrc.in
-    // continua a ser a primeira da lista e usa exactamente a mesma cadeia.
-    const temIngles = dcStreams && await annotateStreams(dcStreams, origLang);
+    if (dcStreams) await annotateStreams(dcStreams, origLang);
     marca('idioma do áudio');
-    if (!temIngles) {
-      console.log('[scraper] sem áudio inglês nas fontes rápidas — a tentar o browser');
-      try {
-        const vs = await resolveWithBrowser(imdbId, type, season, episode);
-        if (vs) {
-          probes.push(probeStreams(vs, probeLabel)); // em paralelo com o resto
-          await annotateStreams(vs, origLang); // idioma + qualidade também para estes
-          dcStreams = [...(dcStreams || []), ...vs];
-        }
-      } catch (e) { console.log('[scraper] browser resolver falhou:', e.message); }
-    }
 
-    // 1c. Legendas externas, só para os streams que NÃO trazem as suas.
-    // Fontes com legendas próprias (VixSrc) não são tocadas — as delas vêm do
-    // manifesto e estão garantidamente em sincronia.
     if (dcStreams && dcStreams.length) {
       // As legendas externas (OpenSubtitles) não seguram a lista mais do que
       // SUBS_WAIT_MS: se demorarem, acabam em segundo plano e preenchem os
@@ -285,10 +246,6 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
       return dcStreams;
     }
 
-    // Não há passo 2 nem 3: o alt_scraper (streamimdb.me, morto pelo Cloudflare
-    // Turnstile) e os movie-web providers (11 providers, todos mortos) foram
-    // removidos. Só eram alcançados quando tudo o resto falhava, e nessa altura
-    // custavam até 30s de timeout para não devolver nada.
     return null;
   })().finally(() => {
     pending.delete(key);

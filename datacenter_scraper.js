@@ -244,15 +244,9 @@ async function tryVixsrc(tmdbId, type, season, episode) {
     subtitles = subtitles.map(s => ({ ...s, referer: VIX_BASE + '/' }));
     if (!subtitles.length) console.log('[dc:vixsrc] sem legendas (nem embed nem master) — fonte pode não ter');
 
-    // proxyable:true — na branch Server (Proxmox, IP residencial de casa) é o
-    // nosso proxy que tem o IP "bom"; o cliente Stremio pode estar nalgum lado
-    // com IP problemático (datacenter, VPN/Tailscale, hotel). Faz mais sentido
-    // que o nosso servidor busque a CDN e sirva o cliente via /hls.
-    // (Nota: se isto for usado num deploy datacenter — ex. Vercel — o inverso
-    // é que se aplica: aí proxyable:false é a escolha certa.)
     // masterBody: o scraper lê dele as línguas do áudio sem voltar a pedir o
     // master ao vixsrc.to (que anda lento: o 2.º pedido custava 4s+).
-    return [{ url: masterUrl, quality: info.quality || 'Auto', proxyable: true, referer: masterRef, subtitles, masterBody: info.body }];
+    return [{ url: masterUrl, quality: info.quality || 'Auto', referer: masterRef, subtitles, masterBody: info.body }];
   } catch (e) {
     console.log(`[dc:vixsrc] erro: ${e.message}`);
     return null;
@@ -341,7 +335,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
       const q = playlist.match(/_(\d{3,4})_(?:h26[45]|hevc|avc)/i);
       const quality = q ? `${q[1]}p` : 'Auto';
       console.log(`[dc:vidlink] ✓ DASH ${quality}: ${mpd.substring(0, 70)}...`);
-      return [{ url: mpd, quality, kind: 'dash', proxyable: true, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
+      return [{ url: mpd, quality, kind: 'dash', referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
     }
 
     // Sem DASH vêm ficheiros .mp4 (`qualities`), que a CDN recusa a toda a gente
@@ -363,9 +357,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
       quality = detectQuality(typeof m.data === 'string' ? m.data : '') || 'Auto';
     } catch (_) { /* mantém 'Auto' */ }
 
-    // proxyable:true — ver nota em tryVixsrc: na branch Server o nosso proxy
-    // tem o IP residencial bom, por isso serve melhor de intermediário.
-    return [{ url: playlist, quality, proxyable: true, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
+    return [{ url: playlist, quality, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
   } catch (e) {
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;

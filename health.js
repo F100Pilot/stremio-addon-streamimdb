@@ -1,8 +1,7 @@
 'use strict';
 const axios = require('axios');   // só para os alertas: podem ir para a rede de casa
-const { web } = require('./net');
 const { slowSources } = require('./stream_probe');
-const { checkVixsrc } = require('./datacenter_scraper');
+const { checkVixsrc, checkVidlink } = require('./datacenter_scraper');
 const { subStats } = require('./sub_fetch');
 const { searchStats } = require('./subtitles_os');
 let nodemailer;
@@ -36,9 +35,7 @@ function getMailer() {
 
 // Título de teste: Star Wars (1977). Existe em qualquer fonte, e é filme —
 // evita depender de uma temporada/episódio que possa sair do catálogo.
-const TEST_IMDB = 'tt0076759';
 const TEST_TMDB = 11;
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
 let lastStatus = 'ok';
 let downSince  = null;
@@ -64,48 +61,13 @@ async function testVixsrc() {
   }
 }
 
-// Fonte 2: cadeia do vidsrc.in, até ao passo ANTES do browser.
-//
-// Lançar o Chromium de 5 em 5 minutos seria caro de mais para uma verificação
-// periódica. Em vez disso segue-se a cadeia com axios — vidsrc.in → vsembed →
-// cloudorchestranova — e confirma-se que a página do player traz o
-// `window.CFG` com `playerUrl`. Se isso lá está, o que falta é só o browser
-// executar o WASM; se não está, a cadeia partiu e o resolver vai falhar.
-async function testVidsrcChain() {
-  const get = (url, referer) => web.get(url, {
-    headers: {
-      'User-Agent': UA,
-      Accept: 'text/html,application/xhtml+xml,*/*',
-      ...(referer ? { Referer: referer, Origin: new URL(referer).origin } : {}),
-    },
-    timeout: 10000, maxRedirects: 5, validateStatus: () => true,
-    responseType: 'text', transformResponse: x => x,
-  });
-
+// Fonte 2: Vidlink, até ao manifesto DASH.
+async function testVidlink() {
   try {
-    const step1 = `https://vidsrc.in/embed/movie/${TEST_IMDB}`;
-    const r1 = await get(step1);
-    const b1 = String(r1.data || '');
-    const vs = b1.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1];
-    if (!vs) return { ok: false, message: 'vidsrc.in: sem iframe no embed' };
-
-    const step2 = new URL(vs, step1).href;
-    const b2 = String((await get(step2, step1)).data || '');
-    const cn = b2.match(/src=["'](https:\/\/[^"']*cloudorchestranova[^"']+)["']/i)?.[1]
-            || b2.match(/<iframe[^>]+src=["']([^"']+)["']/i)?.[1];
-    if (!cn) return { ok: false, message: 'vidsrc.in: sem iframe do player (passo 2)' };
-
-    const step3 = new URL(cn, step2).href;
-    const b3 = String((await get(step3, step2)).data || '');
-    if (/Just a moment|challenge-platform|cf-turnstile/i.test(b3)) {
-      return { ok: false, message: 'vidsrc.in: Cloudflare/Turnstile no player' };
-    }
-    if (!/window\.CFG\s*=/.test(b3) || !/playerUrl/.test(b3)) {
-      return { ok: false, message: 'vidsrc.in: player sem window.CFG/playerUrl' };
-    }
-    return { ok: true, message: 'vidsrc.in OK (cadeia até ao player)' };
+    const { ok } = await checkVidlink(TEST_TMDB);
+    return ok ? { ok: true, message: 'Vidlink OK' } : { ok: false, message: 'Vidlink: sem vídeo na resposta' };
   } catch (e) {
-    return { ok: false, message: `vidsrc.in: ${e.message}` };
+    return { ok: false, message: `Vidlink: ${e.message}` };
   }
 }
 
@@ -113,7 +75,7 @@ async function testVidsrcChain() {
 // fica "degradado": ainda serve, mas sem rede de segurança — e é justamente
 // aí que interessa ser avisado, antes de ficar sem nada.
 async function testAPI() {
-  const [vix, vid] = await Promise.all([testVixsrc(), testVidsrcChain()]);
+  const [vix, vid] = await Promise.all([testVixsrc(), testVidlink()]);
 
   // Medição por título (stream_probe.js): uma fonte pode RESPONDER e ainda assim
   // entregar os segmentos mais devagar do que são consumidos — foi o que se viu
@@ -125,11 +87,11 @@ async function testAPI() {
     .join(', ');
 
   lastDetail = {
-    vixsrc: vix.message, 'vidsrc.in': vid.message,
+    vixsrc: vix.message, vidlink: vid.message,
     medido: lentas.length ? `lentas: ${lentasTxt}` : 'sem fontes lentas',
   };
 
-  const vivas = [vix.ok && 'VixSrc', vid.ok && 'vidsrc.in'].filter(Boolean);
+  const vivas = [vix.ok && 'VixSrc', vid.ok && 'Vidlink'].filter(Boolean);
   if (!vivas.length) {
     return { ok: false, message: `ambas em baixo. ${vix.message} | ${vid.message}` };
   }
