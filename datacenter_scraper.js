@@ -293,8 +293,16 @@ function vidlinkProxyUrl(fileUrl, headers) {
   return `${VIDLINK_PROXY}/mp${u.pathname}?${[kept.join('&'), extra].filter(Boolean).join('&')}`;
 }
 
+// O Vidlink dá a língua por extenso e no próprio idioma ("português").
+const NATIVE_LANG = {
+  'português': 'pt', 'português (br)': 'pt-br', 'français': 'fr', 'español': 'es', 'deutsch': 'de',
+  'italiano': 'it', 'русский': 'ru', '中文': 'zh', '日本語': 'ja', '한국어': 'ko', 'हिन्दी': 'hi',
+  'বাংলা': 'ben', 'اَلْعَرَبِيَّةُ': 'ar', 'العربية': 'ar', 'اُردُو': 'urd', 'ਪੰਜਾਬੀ': 'pan',
+  'indonesian': 'id', 'malay': 'ms', 'filipino': 'fil', 'kiswahili': 'swa', 'türkçe': 'tr', 'tiếng việt': 'vi',
+};
 // Legendas do próprio Vidlink (`stream.captions`): são as do ficheiro que está a
 // tocar, logo em sincronia. Aceita lista ou mapa, com os nomes de campo usuais.
+const captionLang = raw => NATIVE_LANG[String(raw || '').trim().toLowerCase()] || normalizeLang(raw);
 function vidlinkCaptions(stream) {
   const raw = stream && stream.captions;
   const lista = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : [];
@@ -304,7 +312,7 @@ function vidlinkCaptions(stream) {
     const url = c && (c.url || c.file || c.src);
     if (!/^https?:/.test(url || '') || vistos.has(url)) continue;
     vistos.add(url);
-    out.push({ url, lang: normalizeLang(c.language || c.lang || c.label), referer: VIDLINK_REF + '/' });
+    out.push({ url, lang: captionLang(c.language || c.lang || c.label), referer: VIDLINK_REF + '/' });
   }
   console.log(`[dc:vidlink] ${out.length} legenda(s) própria(s)`);
   return out;
