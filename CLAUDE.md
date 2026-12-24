@@ -68,8 +68,11 @@ O id vai codificado por `enc-dec.app`. Só com `x-playback-environment: dash-hev
 dá DASH; sem isso vêm `.mp4` que a CDN recusa a toda a gente (427/428/429). O manifesto
 pede-se pelo proxy do Vidlink (`vidlinkDashUrl()`, réplica da `v()` do leitor do site:
 `{VIDLINK_PROXY}/sacdn{path}?…&host=…&sc={base64url(cookie)}`), que exige o Referer dele.
-É lento: a lista espera por ele `VIDLINK_SOFT_MS` depois da VixSrc, e o resultado
-tardio fica guardado para a abertura seguinte.
+A resolução lê-se do manifesto (o nome do ficheiro nem sempre a traz), comparando o
+vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
+(`vidlink.alturas`) mostra as que tem dado — em Dez/2026, quase sempre 480p.
+É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
+aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
 
 ### Já descartadas — não voltar a testar
 Turnstile/Cloudflare: streamimdb.me, primewire/primesrc, smashystream/anyembed,

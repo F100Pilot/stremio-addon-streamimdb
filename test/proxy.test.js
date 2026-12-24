@@ -57,7 +57,7 @@ before(async () => {
   d.renewSource = async (id, f) => {
     renovacoes.push(`${id}|${f}`);
     if (id === 'tt9') return null;
-    return f === 'Vidlink' ? { url: C + '/sacdn/x.mpd?host=https%3A%2F%2Fcdn', referer: 'https://vidlink.pro/' } : { url: C + '/playlist/1', referer: 'https://vixsrc.to/embed/2' };
+    return f === 'Vidlink' ? { kind: 'dash', url: C + '/sacdn/x.mpd?host=https%3A%2F%2Fcdn', referer: 'https://vidlink.pro/' } : { url: C + '/playlist/1', referer: 'https://vixsrc.to/embed/2' };
   };
   require('../server');
   for (let i = 0; i < 40; i++) { if (await fetch(B + '/health').catch(() => null)) return; await new Promise(r => setTimeout(r, 100)); }
@@ -151,6 +151,15 @@ test('endereços guardados pelo Stremio abrem', async () => {
   assert.equal(h.renovados, 3); assert.ok(h.recusados.assinatura >= 1 && h.recusados.expirado >= 1);
   const plays = await text(B + '/plays');
   assert.match(plays, /"motivo":"renovado"/); assert.match(plays, /"motivo":"assinatura"/); assert.doesNotMatch(plays, /tt1/);
+});
+
+test('entrada por resolver: o play procura a fonte e serve o formato certo', async () => {
+  const dash = (o) => `${B}/dash/${sign({ u: '', i: 'tt1', ...o })}.mpd`;
+  assert.match(await text(dash({ f: 'Vidlink' })), /<MPD>/);
+  const r = await fetch(dash({ f: 'VixSrc' }));   // afinal era HLS
+  assert.match(r.url, /\/hls\//); assert.match(await r.text(), /EXTM3U/);
+  assert.equal((await get(dash({ i: 'tt9', f: 'Vidlink' }))).status, 502);
+  assert.equal((await get(`${B}/dash/${sign({ u: '' })}.mpd`)).status, 400);
 });
 
 test('tokens forjados ou expirados são recusados', async () => {

@@ -20,7 +20,7 @@ const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
 // para releases WEB-DL/BluRay originais, mas erra numa dobragem.
 async function annotateStreams(streams, originalLanguage = null) {
   await Promise.all(streams.map(async s => {
-    if (!s || !s.url || s.audioLangs) return;
+    if (!s || s.audioLangs) return;
     s.audioLangs = [];
     // DASH (Vidlink): o manifesto vem de um proxy lento (até 20s) e o áudio vem
     // com lang="und" — lê-lo só atrasava a lista sem dizer nada. Fica a

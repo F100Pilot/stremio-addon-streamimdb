@@ -66,6 +66,7 @@ app.get('/health', (req, res) => {
     prefetch: prefetch.prefetchStats(),
     chaveTmdb: TMDB_KEY_ORIGIN,
     enderecos: tokens.stats,
+    vidlink: sources.vidlinkStats(),
     memory: { heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal), rssMB: mb(mem.rss) },
   });
 });
@@ -144,23 +145,34 @@ const prefetchIO = {
 async function openMaster(req, res, timeout) {
   let { data: t, state } = tokens.read(req.params.token);
   const renovavel = !!(t?.i && t.f);
-  if (!t?.u || (state !== 'ok' && !renovavel)) return refuse(res, state);
+  const porResolver = renovavel && !t.u;
+  if (!t || (!t.u && !renovavel) || (state !== 'ok' && !renovavel)) return refuse(res, state);
 
   let up = null;
-  if (state === 'ok') {
+  if (state === 'ok' && t.u) {   // sem `u`: entrada que foi para a lista por resolver
     try { up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout); }
     catch (e) { if (!renovavel) throw e; }
   }
   if (up?.status !== 200 && renovavel) {
-    const s = await sources.renewSource(t.i, t.f);
+    const s = await sources.renewSource(t.i, t.f, t.u);
     if (s) {
+      // O formato só se sabe agora: se não for o desta rota, manda-se para a outra.
+      const rota = s.kind === 'dash' ? 'dash' : 'hls';
+      if (!req.path.startsWith(`/${rota}/`)) {
+        const token = tokens.sign({ ...t, u: s.url, r: s.referer });
+        res.redirect(302, `/${rota}/${token}.${rota === 'dash' ? 'mpd' : 'm3u8'}`);
+        return null;
+      }
       t = { ...t, u: s.url, r: s.referer };
       up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout);
-      if (up.status === 200) { tokens.stats.renovados++; res.locals.motivo = 'renovado'; }
+      if (up.status === 200) {
+        res.locals.motivo = porResolver ? 'resolvido no play' : 'renovado';
+        tokens.stats[porResolver ? 'resolvidosNoPlay' : 'renovados']++;
+      }
     }
   }
   if (up?.status === 200) return { t, up };
-  console.log(`[proxy] ✗ manifesto ${up?.status || 'sem resposta'}: ${t.u.substring(0, 70)}`);
+  console.log(`[proxy] ✗ manifesto ${up?.status || 'sem resposta'}: ${(t.u || t.f).substring(0, 70)}`);
   res.status(502).send('CDN error');
   return null;
 }

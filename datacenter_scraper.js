@@ -49,15 +49,10 @@ function extractSubsFromHtml(html, baseUrl) {
 // (#EXT-X-STREAM-INF). Devolve um rótulo tipo "1080p"/"4K", ou null se
 // o master não tiver variantes com RESOLUTION (ex.: playlist única).
 const RES_THRESHOLDS = [[2160, '4K'], [1440, '1440p'], [1080, '1080p'], [720, '720p'], [480, '480p']];
+const heightLabel = h => (RES_THRESHOLDS.find(([min]) => h >= min) || [0, `${h}p`])[1];
 function detectQuality(m3u8) {
-  let maxH = 0;
-  for (const line of m3u8.split('\n')) {
-    const m = line.match(/RESOLUTION=\d+x(\d+)/i);
-    if (m) maxH = Math.max(maxH, parseInt(m[1], 10));
-  }
-  if (!maxH) return null;
-  for (const [min, label] of RES_THRESHOLDS) if (maxH >= min) return label;
-  return `${maxH}p`;
+  const h = Math.max(0, ...[...m3u8.matchAll(/RESOLUTION=\d+x(\d+)/gi)].map(m => +m[1]));
+  return h ? heightLabel(h) : null;
 }
 
 // Busca o master m3u8 uma única vez → qualidade (RESOLUTION) + faixas
@@ -264,6 +259,58 @@ function vidlinkCaptions(stream) {
   return out;
 }
 
+// HLS com requiresProxy: réplica de `m(…, "proxy")` do leitor.
+//   {base}/proxy{pathname}?{query}&headers={json ordenado}&host={origin}
+function vidlinkHlsUrl(m3u8Url, headers) {
+  let u;
+  try { u = new URL(m3u8Url); } catch { return null; }
+  if (u.searchParams.has('headers') || u.searchParams.has('host')) return null;
+  const h = JSON.stringify(Object.fromEntries(Object.entries(headers || {}).sort(([a], [b]) => a.localeCompare(b))));
+  const extra = `headers=${encodeURIComponent(h)}&host=${encodeURIComponent(u.origin)}`;
+  return `${VIDLINK_PROXY}/proxy${u.pathname}?${[u.search.slice(1), extra].filter(Boolean).join('&')}`;
+}
+
+const vidStats = { alturas: {}, ultima: null };   // → /health: que resoluções dá
+
+// A resposta traz um vídeo principal e, às vezes, `alternates`. Lê-se o manifesto
+// de cada um: a resolução é a verdadeira (e não "Auto"), fica o melhor, e um que a
+// CDN recuse não vai para a lista. O manifesto lido fica pronto para o play.
+// Os ficheiros .mp4 (`qualities`) não contam: a CDN recusa-os a toda a gente.
+async function bestVidlink(stream) {
+  if (!stream) return null;
+  const todos = [
+    { type: stream.deliveryType, playlist: stream.playlist, headers: stream.playlistHeaders, requiresProxy: stream.requiresProxy },
+    ...Object.values(stream.alternates || {}),
+  ].filter(c => c && typeof c.playlist === 'string');
+  const lidos = await Promise.all(todos.slice(0, 5).map(async c => {
+    const kind = c.type === 'dash' ? 'dash' : 'hls';
+    const url = c.requiresProxy !== true ? c.playlist : (kind === 'dash' ? vidlinkDashUrl : vidlinkHlsUrl)(c.playlist, c.headers);
+    if (!url) return null;
+    try {
+      const m = await web.get(url, {
+        headers: { 'User-Agent': UA, Referer: VIDLINK_REF + '/', Origin: VIDLINK_REF },
+        timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
+      });
+      const body = String(m.data || '');
+      if (m.status !== 200 || !/<MPD|#EXTM3U/.test(body)) return { kind, status: m.status };
+      const h = Math.max(0, ...[...body.matchAll(/\bheight="(\d+)"|RESOLUTION=\d+x(\d+)/gi)].map(x => +(x[1] || x[2])));
+      prefetch.putManifest(url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
+      return { kind, status: 200, url, h };
+    } catch (e) {
+      return { kind, status: e.code || 'erro', url, h: 0 };   // lento não é recusado: fica como "Auto"
+    }
+  }));
+  const bons = lidos.filter(c => c && c.url).sort((a, b) => b.h - a.h);
+  vidStats.ultima = {
+    formato: stream.deliveryType, lidos: lidos.map(c => c && `${c.kind} ${c.status} ${c.h || ''}`.trim()),
+    ficheiros: Object.keys(stream.qualities || {}).join('/'),
+  };
+  const best = bons[0];
+  const rotulo = !best ? 'nenhum' : best.h ? `${best.h}p` : 'desconhecida';
+  vidStats.alturas[rotulo] = (vidStats.alturas[rotulo] || 0) + 1;
+  return best ? { url: best.url, kind: best.kind, quality: best.h ? heightLabel(best.h) : 'Auto' } : null;
+}
+
 async function tryVidlink(tmdbId, type, season, episode) {
   try {
     // Passo 1: encriptar o TMDB id
@@ -293,37 +340,13 @@ async function tryVidlink(tmdbId, type, season, episode) {
       timeout: parseInt(process.env.VIDLINK_TIMEOUT_MS, 10) || 30000, validateStatus: s => s < 500,
     });
     const stream = res.data && res.data.stream;
-    const playlist = stream && stream.playlist;
-
-    if (stream && stream.deliveryType === 'dash' && playlist) {
-      const mpd = stream.requiresProxy === true ? vidlinkDashUrl(playlist, stream.playlistHeaders) : playlist;
-      if (!mpd) { console.log('[dc:vidlink] DASH sem cookie para o proxy'); return null; }
-      const q = playlist.match(/_(\d{3,4})_(?:h26[45]|hevc|avc)/i);
-      const quality = q ? `${q[1]}p` : 'Auto';
-      console.log(`[dc:vidlink] ✓ DASH ${quality}: ${mpd.substring(0, 70)}...`);
-      return [{ url: mpd, quality, kind: 'dash', referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
-    }
-
-    // Sem DASH vêm ficheiros .mp4 (`qualities`), que a CDN recusa a toda a gente
-    // (427/428/429): mais vale não mostrar a entrada.
-    if (!playlist) {
-      console.log('[dc:vidlink] sem playlist — resposta:', JSON.stringify(res.data).slice(0, 160));
+    const best = await bestVidlink(stream);
+    if (!best) {
+      console.log('[dc:vidlink] sem vídeo que sirva — resposta:', JSON.stringify(res.data).slice(0, 160));
       return null;
     }
-
-    console.log(`[dc:vidlink] ✓ playlist: ${playlist.substring(0, 70)}...`);
-
-    // Detecta a qualidade máxima (RESOLUTION) do master, se possível.
-    let quality = 'Auto';
-    try {
-      const m = await web.get(playlist, {
-        headers: { 'User-Agent': UA, Referer: VIDLINK_REF },
-        timeout: 8000, responseType: 'text', validateStatus: s => s < 500,
-      });
-      quality = detectQuality(typeof m.data === 'string' ? m.data : '') || 'Auto';
-    } catch (_) { /* mantém 'Auto' */ }
-
-    return [{ url: playlist, quality, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
+    console.log(`[dc:vidlink] ✓ ${best.kind} ${best.quality}: ${best.url.substring(0, 70)}...`);
+    return [{ ...best, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
   } catch (e) {
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;
@@ -332,8 +355,27 @@ async function tryVidlink(tmdbId, type, season, episode) {
 
 // ── Orquestração ─────────────────────────────────────────────────────────────
 const VIDLINK_SOFT_MS = parseInt(process.env.VIDLINK_SOFT_MS, 10) || 2000;
-const LATE_TTL = 10 * 60 * 1000;
-const lateVidlink = new Map();   // resultados do Vidlink que chegaram depois da resposta
+
+// Procuras de UMA fonte, feitas ou a decorrer: "id|fonte" → { p, until }. Serve a
+// lista (o Vidlink que chegou tarde), o play de uma entrada ainda por resolver e a
+// renovação de endereços guardados. Os leitores repetem o pedido várias vezes
+// seguidas: respondem todos com a mesma procura.
+const SOURCES = { VixSrc: tryVixsrc, Vidlink: tryVidlink };
+const searches = new Map();
+function search(id, source, tmdbId, ttl) {
+  const key = `${id}|${source}`;
+  for (const [k, e] of searches) if (e.until < Date.now()) searches.delete(k);
+  let e = searches.get(key);
+  if (!e) {
+    const [, season, episode] = id.split(':');
+    e = { until: Date.now() + ttl };
+    e.p = SOURCES[source](tmdbId, season ? 'series' : 'movie', season, episode)
+      .then(r => (r && r[0]) || null).catch(() => null)
+      .then(r => { if (!r) e.until = Math.min(e.until, Date.now() + 60 * 1000); return r; });
+    searches.set(key, e);
+  }
+  return e.p;
+}
 
 async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   const tmdb = await convertImdbToTmdb(imdbId);
@@ -347,17 +389,13 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   // Stremio, o utilizador escolhe a que tem a língua que quer.
   //
   // A API do Vidlink chega a demorar 10s+. Não se segura a lista por ela: depois
-  // da VixSrc responder espera-se no máximo VIDLINK_SOFT_MS; se o Vidlink não
-  // chegar, a resposta segue sem ele (marcada `partial`, para o scraper a
-  // guardar pouco tempo) e o resultado dele, quando chegar, fica guardado aqui
-  // para a próxima abertura do título — que já o traz sem espera.
-  const key = `${tmdbId}:${type}:${season || ''}:${episode || ''}`;
-  const memo = lateVidlink.get(key);
-  const vidP = memo && Date.now() - memo.ts < LATE_TTL
-    ? Promise.resolve(memo.streams)
-    : tryVidlink(tmdbId, type, season, episode).catch(e => { console.log('[dc:vidlink] erro:', e.message); return null; });
-  let vidDone = false, vid = null;
-  vidP.then(r => { vidDone = true; vid = r; });
+  // da VixSrc responder espera-se no máximo VIDLINK_SOFT_MS. Se não chegar, a
+  // entrada aparece na mesma, por resolver (`pending`), e é o play que espera pela
+  // procura já a decorrer. Só falta na lista quando respondeu que não tem o título.
+  const id = type === 'series' ? `${imdbId}:${season}:${episode}` : imdbId;
+  const vidP = search(id, 'Vidlink', tmdbId, 10 * 60 * 1000);
+  let vid;
+  vidP.then(r => { vid = r; });
 
   const vix = await tryVixsrc(tmdbId, type, season, episode).catch(e => { console.log('[dc:vixsrc] erro:', e.message); return null; });
   if (vix && vix.length) {
@@ -365,19 +403,12 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   } else {
     await vidP;   // sem VixSrc, o Vidlink é tudo o que há: espera-se por ele
   }
-  let partial = false;
-  if (!vidDone) {
-    partial = true;
-    console.log(`[dc:vidlink] lento — a lista segue sem ele; fica guardado para a próxima abertura`);
-    for (const [k, e] of lateVidlink) if (Date.now() - e.ts > LATE_TTL) lateVidlink.delete(k);
-    vidP.then(r => { if (r && r.length) lateVidlink.set(key, { streams: r, ts: Date.now() }); });
-  } else if (memo) {
-    lateVidlink.delete(key);
-  }
+  const partial = vid === undefined;
+  if (partial) vid = { url: '', kind: 'dash', quality: '⏳', referer: VIDLINK_REF + '/', pending: true };
 
   const streams = [
     ...(vix || []).map(s => ({ ...s, source: 'VixSrc' })),
-    ...(vid || []).map(s => ({ ...s, source: 'Vidlink' })),
+    ...(vid ? [{ ...vid, source: 'Vidlink' }] : []),
   ];
 
   if (!streams.length) return null;
@@ -386,24 +417,17 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   return streams;
 }
 
-// Renova UMA fonte de um título, para um endereço guardado que já não serve.
-// Os leitores repetem o pedido várias vezes seguidas: respondem todos com a mesma
-// procura, durante um minuto.
-const SOURCES = { VixSrc: tryVixsrc, Vidlink: tryVidlink };
-const renewals = new Map();   // "id|fonte" → { p, ts }
-function renewSource(id, source) {
-  const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(id || '');
-  if (!m || !Object.hasOwn(SOURCES, source)) return Promise.resolve(null);
-  const key = `${id}|${source}`;
-  for (const [k, e] of renewals) if (Date.now() - e.ts > 60 * 1000) renewals.delete(k);
-  if (!renewals.has(key)) {
-    const p = convertImdbToTmdb(m[1])
-      .then(t => (t ? SOURCES[source](t.id, m[2] ? 'series' : 'movie', m[2], m[3]) : null))
-      .then(r => (r && r[0]) || null)
-      .catch(() => null);
-    renewals.set(key, { p, ts: Date.now() });
-  }
-  return renewals.get(key).p;
+// Procura UMA fonte de um título: para um endereço guardado que já não serve, ou
+// para uma entrada que foi para a lista por resolver. `badUrl` é o que falhou.
+async function renewSource(id, source, badUrl) {
+  const m = /^(tt\d+)(?::\d+:\d+)?$/.exec(id || '');
+  if (!m || !Object.hasOwn(SOURCES, source)) return null;
+  const tmdb = await convertImdbToTmdb(m[1]).catch(() => null);
+  if (!tmdb) return null;
+  const r = await search(id, source, tmdb.id, 60 * 1000);
+  if (!r || r.url !== badUrl) return r;
+  searches.delete(`${id}|${source}`);   // o que estava guardado é o próprio que falhou
+  return search(id, source, tmdb.id, 60 * 1000);
 }
 
 // Teste ponta-a-ponta (até ao master) para o health check.
@@ -416,4 +440,4 @@ async function checkVidlink(tmdbId) {
   return { ok: !!(r && r.length) };
 }
 
-module.exports = { fetchFromDatacenterSources, renewSource, checkVixsrc, checkVidlink, detectQuality };
+module.exports = { fetchFromDatacenterSources, renewSource, checkVixsrc, checkVidlink, detectQuality, vidlinkStats: () => vidStats };

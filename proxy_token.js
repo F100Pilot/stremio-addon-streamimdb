@@ -10,7 +10,7 @@ const DAY_S = 24 * 60 * 60;
 // guardadas, por isso os antigos continuam a valer até esta data.
 const LEGACY_UNTIL = Date.UTC(2027, 1, 1) / 1000;
 
-const stats = { segredoFixo: !!process.env.PROXY_SECRET, renovados: 0, recusados: { assinatura: 0, expirado: 0 } };   // /health
+const stats = { segredoFixo: !!process.env.PROXY_SECRET, renovados: 0, resolvidosNoPlay: 0, recusados: { assinatura: 0, expirado: 0 } };   // /health
 const mac = data => crypto.createHmac('sha256', SECRET).update(data).digest();
 
 function sign(obj, days = 1) {

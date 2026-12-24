@@ -30,6 +30,7 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
     if (url.includes('/playlist/')) { n++; return aceita(new URL(url).searchParams) ? { status: 200, data: '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="eng",URI="a"\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="eng",NAME="English",URI="s"\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' } : { status: 403, data: '' }; }
     if (url.includes('enc-dec')) return { status: 200, data: { result: 'E' } };
     if (url.includes('vidlink.pro/api')) return { status: 200, data: { stream: { deliveryType: 'dash', requiresProxy: true, playlist: 'https://sacdn.h.com/dash/X_1080_h265/i.mpd', playlistHeaders: { Cookie: 'a=b' }, captions: [{ language: 'Português', url: 'https://v/morta' }, { language: 'English', url: 'https://v/viva' }] } } };
+    if (url.includes('/sacdn/')) return { status: 200, data: '<MPD><Representation height="1080"/><Representation height="480"/></MPD>' };
     if (url.startsWith('https://v/')) return { status: url.endsWith('morta') ? 404 : 206 };
     if (url.includes('/subtitles/')) return { status: 200, data: { subtitles: ['spa', 'por', 'eng', 'pob', 'por'].map((lang, i) => ({ url: 'https://s/' + i, lang })) } };
     throw new Error('inesperado: ' + url);
@@ -60,6 +61,36 @@ test('renovar uma fonte: só ids e fontes conhecidas', async () => {
   assert.match((await renewSource('tt1:1:2', 'VixSrc')).url, /vixsrc\.to\/playlist/);
   assert.equal((await renewSource('tt1', 'Vidlink')).kind, 'dash');
   for (const [i, f] of [['tt1/../x', 'VixSrc'], ['tt1', 'constructor'], [undefined, undefined]]) assert.equal(await renewSource(i, f), null);
+});
+
+test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', async () => {
+  const d = require('../datacenter_scraper'), antes = web.get;
+  let stream, demora = 0;
+  const dash = (n, extra) => ({ type: 'dash', deliveryType: 'dash', requiresProxy: true, playlist: `https://c/${n}/i.mpd`, headers: { Cookie: 'x' }, playlistHeaders: { Cookie: 'x' }, ...extra });
+  web.get = async (u, o) => {
+    if (u.includes('vidlink.pro/api')) { await new Promise(r => setTimeout(r, demora)); return { status: 200, data: { stream } }; }
+    const n = /\/(?:sacdn|proxy)\/(\w+)\//.exec(u)?.[1];
+    if (n === 'mau') return { status: 403, data: '' };
+    if (/\/sacdn\//.test(u)) return { status: 200, data: `<MPD><Representation height="${n}"/></MPD>` };
+    if (/\/proxy\//.test(u)) { assert.match(u, /headers=%7B%22A%22%3A%221%22%2C%22B%22%3A%222%22%7D&host=https%3A%2F%2Fc$/); return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' }; }
+    return antes(u, o);
+  };
+  const lista = async id => (await d.fetchFromDatacenterSources(id, 'movie')).find(s => s.source === 'Vidlink');
+  stream = dash(480); assert.equal((await lista('tt20')).quality, '480p');
+  stream = dash(480, { alternates: { a: dash(1080), b: dash('mau') } }); assert.equal((await lista('tt21')).quality, '1080p');
+  stream = { deliveryType: 'hls', requiresProxy: true, playlist: 'https://c/h/i.m3u8', playlistHeaders: { B: '2', A: '1' } };
+  const h = await lista('tt22'); assert.equal(h.kind, 'hls'); assert.equal(h.quality, '720p');
+  stream = dash('mau'); assert.equal(await lista('tt23'), undefined, 'recusado pela CDN');
+  stream = { deliveryType: 'file', qualities: { 1080: {} } }; assert.equal(await lista('tt24'), undefined, 'não tem o título');
+
+  stream = dash(1080); demora = 2600;
+  const p = await lista('tt25'); assert.equal(p.pending, true);
+  assert.equal((await d.renewSource('tt25', 'Vidlink', '')).quality, '1080p', 'o play espera pela procura a decorrer');
+  assert.equal((await lista('tt25')).quality, '1080p', 'e a abertura seguinte já a traz');
+  const { get } = require('../addon');
+  const s = (await get('stream', 'movie', 'tt26')).streams.find(x => /Vidlink/.test(x.title));
+  assert.match(s.title, /⏳ · Vidlink/); assert.match(s.url, /\/dash\//); assert.ok(s.subtitles.length);
+  web.get = antes;
 });
 
 test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', async () => {
