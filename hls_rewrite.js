@@ -21,6 +21,26 @@ function proxifyUri(rawUri, manifestUrl, ref, asPlaylist) {
   return `${SERVER_BASE}/seg/${tok}.ts`;
 }
 
+// Os segmentos de uma lista estão todos na mesma pasta e com a mesma query. Um só
+// token para a pasta e o nome do ficheiro à vista: a lista de um filme passa de
+// 1 MB para metade (e comprime quase por inteiro), e assina-se uma vez em vez de
+// milhares. O Referer vai só com a origem, que é o que um browser manda à CDN.
+function segmentProxy(manifestUrl, ref) {
+  let short; try { short = `${new URL(ref).origin}/`; } catch { short = ref; }
+  const dirs = new Map();
+  return rawUri => {
+    let u; try { u = new URL(rawUri, manifestUrl); } catch { return proxifyUri(rawUri, manifestUrl, ref, false); }
+    const cut = u.pathname.lastIndexOf('/') + 1;
+    const name = u.pathname.slice(cut);
+    if (!SEG_NAME.test(name) || /\.(vtt|webvtt|srt)$/i.test(name)) return proxifyUri(rawUri, manifestUrl, ref, false);
+    const d = u.origin + u.pathname.slice(0, cut), key = d + u.search;
+    if (!dirs.has(key)) dirs.set(key, `${SERVER_BASE}/sg/${sign({ d, q: u.search, r: short })}`);
+    return `${dirs.get(key)}/${name}.ts`;
+  };
+}
+const SEG_NAME = /^[\w-][\w.-]*$/;   // só um nome de ficheiro: nem "..", nem "/", nem %
+const segmentUrl = (t, name) => (SEG_NAME.test(name) ? t.d + name + t.q : null);
+
 const attr = (line, key) => (line.match(new RegExp(`${key}="([^"]+)"`, 'i')) || [])[1] || '';
 
 // Decide se uma faixa de áudio #EXT-X-MEDIA é inglesa (por LANGUAGE ou NAME).
@@ -96,6 +116,7 @@ function rewriteManifest(body, manifestUrl, ref, max) {
   // grupo sem default nenhum).
   const groupsWithEn = new Set(lines.filter(l => isAudio(l) && audioIsEnglish(l)).map(l => attr(l, 'GROUP-ID')));
   const enDefaultDone = new Set(); // GROUP-IDs onde já marcámos o inglês default
+  const segment = segmentProxy(manifestUrl, ref);
   let prevTag = '';
 
   const mapped = lines.map(line => {
@@ -124,7 +145,7 @@ function rewriteManifest(body, manifestUrl, ref, max) {
     // caso contrário é um segmento de média (após #EXTINF, etc.) → /seg.
     const isVariant = prevTag.startsWith('#EXT-X-STREAM-INF');
     prevTag = '';
-    return proxifyUri(t, manifestUrl, ref, isVariant);
+    return isVariant ? proxifyUri(t, manifestUrl, ref, true) : segment(t);
   });
 
   // O Stremio Android ignora o DEFAULT=YES e escolhe pela ordem de listagem:
@@ -167,4 +188,4 @@ function dashSegmentUrl(token, path, query) {
   return u.href;
 }
 
-module.exports = { rewriteManifest, rewriteMpd, dashSegmentUrl };
+module.exports = { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl };

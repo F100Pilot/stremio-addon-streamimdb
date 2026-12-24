@@ -2,51 +2,12 @@
 const { web } = require('./net');
 const { UA } = require('./config');
 const { convertImdbToTmdb } = require('./tmdb');
-const { fetchFromDatacenterSources } = require('./datacenter_scraper');
+const { shortLang, toIso3 } = require('./langs');
+const { fetchFromDatacenterSources, detectQuality } = require('./datacenter_scraper');
 const { fetchExternalSubtitles } = require('./subtitles_os');
 const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
 
-
-// ISO 639-2 → 639-1: os manifests usam os dois formatos (LANGUAGE="ita" vs
-// LANGUAGE="it"), e no título queremos sempre o código curto.
-const ISO3_TO_ISO1 = {
-  eng: 'en', por: 'pt', spa: 'es', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de',
-  ita: 'it', dut: 'nl', nld: 'nl', rus: 'ru', ara: 'ar', tur: 'tr', pol: 'pl',
-  rum: 'ro', ron: 'ro', jpn: 'ja', kor: 'ko', chi: 'zh', zho: 'zh', hin: 'hi',
-  cze: 'cs', ces: 'cs', dan: 'da', gre: 'el', ell: 'el', fin: 'fi', hun: 'hu',
-  nor: 'no', swe: 'sv',
-};
-const NAME_TO_ISO1 = {
-  english: 'en', portuguese: 'pt', spanish: 'es', french: 'fr', german: 'de',
-  italian: 'it', dutch: 'nl', russian: 'ru', arabic: 'ar', turkish: 'tr',
-  polish: 'pl', romanian: 'ro', japanese: 'ja', korean: 'ko', chinese: 'zh', hindi: 'hi',
-};
-function shortLang(raw) {
-  if (!raw) return null;
-  const s = String(raw).trim().toLowerCase();
-  if (ISO3_TO_ISO1[s]) return ISO3_TO_ISO1[s];
-  if (NAME_TO_ISO1[s]) return NAME_TO_ISO1[s];
-  const two = s.match(/^([a-z]{2})(?:[-_]|$)/);
-  if (two) return two[1];
-  for (const [name, code] of Object.entries(NAME_TO_ISO1)) if (s.includes(name)) return code;
-  return null;
-}
-
-// Rótulo da resolução máxima anunciada no master (#EXT-X-STREAM-INF).
-// Mesmos limiares do detectQuality em datacenter_scraper.js, para os títulos
-// ficarem consistentes entre fontes.
-const RES_THRESHOLDS = [[2160, '4K'], [1440, '1440p'], [1080, '1080p'], [720, '720p'], [480, '480p']];
-function maxQualityLabel(m3u8) {
-  let maxH = 0;
-  for (const line of m3u8.split('\n')) {
-    const m = line.match(/RESOLUTION=\d+x(\d+)/i);
-    if (m) maxH = Math.max(maxH, parseInt(m[1], 10));
-  }
-  if (!maxH) return null;
-  for (const [min, label] of RES_THRESHOLDS) if (maxH >= min) return label;
-  return `${maxH}p`;
-}
 
 // Lê o master m3u8 de cada stream, uma só vez, e anota:
 //   - `audioLangs` — códigos ISO das faixas #EXT-X-MEDIA:TYPE=AUDIO
@@ -94,7 +55,7 @@ async function annotateStreams(streams, originalLanguage = null) {
       // Qualidade máxima, da mesma leitura do master. Fontes que já a trazem
       // (VixSrc calcula-a em masterInfo) ficam intactas.
       if (!s.quality || s.quality === 'Auto') {
-        const q = maxQualityLabel(body);
+        const q = detectQuality(body);
         if (q) s.quality = q;
       }
       if (!langs.length && originalLanguage) {
@@ -114,23 +75,21 @@ async function annotateStreams(streams, originalLanguage = null) {
 // línguas que a fonte não traz — a VixSrc muitas vezes não tem português.
 // Qualquer falha aqui é engolida — legendas são um extra, não podem impedir
 // o stream de ser devolvido.
-const SUB_ISO1 = { por: 'pt', pob: 'pt-br', eng: 'en' };
 async function addExternalSubtitles(streams, imdbId, type, season, episode) {
-  const uteis = new Set(Object.entries(SUB_ISO1).flat());
   const vidlink = streams.filter(s => s.source === 'Vidlink' && s.subtitles && s.subtitles.length);
   const [subs] = await Promise.all([
     fetchExternalSubtitles(imdbId, type, season, episode),
     // Tira as legendas mortas do Vidlink nas línguas que interessam, para as
     // externas ocuparem o lugar delas.
     ...vidlink.map(async s => {
-      const vivas = await Promise.all(s.subtitles.map(t => !uteis.has(t.lang) || subtitleExists(t.url, t.referer)));
+      const vivas = await Promise.all(s.subtitles.map(t => !['pt', 'pt-br', 'en'].includes(t.lang) || subtitleExists(t.url, t.referer)));
       s.subtitles = s.subtitles.filter((_, i) => vivas[i]);
     }),
   ]);
   if (!subs.length) return;
   for (const s of streams) {
-    const tem = new Set((s.subtitles || []).map(t => String(t.lang || '').toLowerCase()));
-    const novas = subs.filter(x => !tem.has(x.lang) && !tem.has(SUB_ISO1[x.lang]));
+    const tem = new Set((s.subtitles || []).map(t => toIso3(t.lang)));
+    const novas = subs.filter(x => !tem.has(x.lang));
     if (!novas.length) continue;
     s.subtitles = [...(s.subtitles || []), ...novas];
     console.log(`[scraper] ${novas.length} legenda(s) externa(s) para ${s.source || '?'}`);

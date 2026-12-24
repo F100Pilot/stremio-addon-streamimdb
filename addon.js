@@ -2,7 +2,7 @@
 const { addonBuilder } = require('stremio-addon-sdk');
 const { fetchVideoSource } = require('./scraper');
 const { sign } = require('./proxy_token');
-
+const { toIso3 } = require('./langs');
 const { SERVER_BASE, VERSION } = require('./config');
 
 const manifest = {
@@ -37,20 +37,6 @@ function makeHlsProxyUrl(streamUrl, referer, maxH) {
 function makeDashProxyUrl(mpdUrl, referer, maxH) {
   const token = sign({ u: mpdUrl, r: referer, ...(maxH ? { m: maxH } : {}) });
   return `${SERVER_BASE}/dash/${token}.mpd`;
-}
-
-// O Stremio só reconhece (e agrupa/pré-selecciona) línguas em ISO 639-2: com
-// "pt" ou "en" a legenda aparece com o código em bruto ou fora do sítio.
-const ISO1_TO_ISO3 = {
-  en: 'eng', pt: 'por', 'pt-pt': 'por', 'pt-br': 'pob', es: 'spa', fr: 'fre', de: 'ger',
-  it: 'ita', nl: 'dut', ru: 'rus', ar: 'ara', tr: 'tur', pl: 'pol', ro: 'rum', ja: 'jpn',
-  ko: 'kor', zh: 'chi', hi: 'hin', sv: 'swe', da: 'dan', no: 'nor', nb: 'nor', fi: 'fin',
-  cs: 'cze', el: 'gre', hu: 'hun', he: 'heb', uk: 'ukr', bg: 'bul', hr: 'hrv', sk: 'slo',
-  id: 'ind', ms: 'may', th: 'tha', vi: 'vie',
-};
-function toIso3(lang) {
-  const l = String(lang || 'und').toLowerCase();
-  return ISO1_TO_ISO3[l] || l;
 }
 
 function makeSubProxyUrl(subUrl, referer) {

@@ -69,6 +69,8 @@ test('HLS do master ao segmento, com inglês e português primeiro', async () =>
   assert.deepEqual((await get(uri(v.find(x => x.includes('EXT-X-KEY'))))).buf, KEY);
   const segs = v.filter(x => x.startsWith('http'));
   assert.equal(segs.length, 4);
+  assert.ok(segs.every(s => s.includes('/sg/') && s.length < 330), 'um token por pasta');
+  assert.equal(new Set(segs.map(s => s.split('/')[4])).size, 1);
   for (const s of segs) {
     const r = await get(s);
     assert.deepEqual(r.buf, SEG);
@@ -108,6 +110,13 @@ test('DASH: segmentos pelo /dseg, áudio em inglês, sem sair do permitido', asy
   assert.equal(await st('/sacdn/%2e%2e/v/0000-1.html'), 400);
   assert.equal(await st('/v/0000-1.html'), 400);
   assert.equal(await st('/sacdn/c-1.m4s?host=http%3A%2F%2F192.168.1.1'), 400);
+});
+
+test('/sg só dá ficheiros da pasta assinada', async () => {
+  const t = sign({ d: C + '/v/', q: '', r: 'https://vixsrc.to/' });
+  const st = p => new Promise(r => http.get({ port: new URL(B).port, host: '127.0.0.1', path: `/sg/${t}/${p}.ts` }, x => { x.resume(); r(x.statusCode); }));
+  assert.equal(await st('0000-1.html'), 200);
+  for (const p of ['..%2Fstorage%2Fenc.key', '%2e%2e', '..', 'a%3Fb', '%252e']) assert.notEqual(await st(p), 200, p);
 });
 
 test('tokens forjados, expirados ou sem validade são recusados', async () => {

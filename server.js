@@ -15,7 +15,7 @@ const { web } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const { verify } = require('./proxy_token');
-const { rewriteManifest, rewriteMpd, dashSegmentUrl } = require('./hls_rewrite');
+const { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl } = require('./hls_rewrite');
 const { loadSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
 const plays = require('./plays');
@@ -29,7 +29,7 @@ app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next
 // por aqui: já vem comprimido, e o gzip gastava CPU em cada segmento e trocava o
 // Content-Length por chunked, o que estraga a estimativa de débito do player.
 app.use(compression({
-  filter: (req, res) => !/^\/d?seg\//.test(req.path) && compression.filter(req, res),
+  filter: (req, res) => !/^\/(sg|d?seg)\//.test(req.path) && compression.filter(req, res),
 }));
 
 app.use(plays.middleware);
@@ -74,7 +74,7 @@ app.get('/plays', (req, res) => res.json(plays.recentPlays()));
 // ── Proxy ────────────────────────────────────────────────────────────────────
 // O Stremio vai às CDNs por estas rotas, para elas receberem sempre o Referer e
 // o Origin que exigem. Os endereços vêm em tokens assinados (proxy_token.js).
-app.use(['/hls', '/seg', '/sub', '/dash', '/dseg'], (req, res, next) => {
+app.use(['/hls', '/sg', '/seg', '/sub', '/dash', '/dseg'], (req, res, next) => {
   res.set('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') {
     res.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
@@ -221,20 +221,31 @@ async function proxyMedia(req, res, url, referer) {
   body.pipe(res);
 }
 
-app.all('/seg/:token.ts', async (req, res) => {
-  const t = readToken(req, res, 'u');
-  if (!t) return;
-  if (req.method === 'HEAD') return res.set('Accept-Ranges', 'bytes').type(mediaType(t.u)).end();
+async function serveSegment(req, res, url, referer) {
+  if (req.method === 'HEAD') return res.set('Accept-Ranges', 'bytes').type(mediaType(url)).end();
   if (!req.headers.range) {
-    const pronto = await prefetch.takeMedia(t.u);
+    const pronto = await prefetch.takeMedia(url);
     if (pronto) {
       res.set('Accept-Ranges', 'bytes');
-      res.set('Content-Type', mediaType(t.u, pronto.type));
+      res.set('Content-Type', mediaType(url, pronto.type));
       res.set('Content-Length', String(pronto.data.length));
       return res.end(pronto.data);
     }
   }
-  return proxyMedia(req, res, t.u, t.r);
+  return proxyMedia(req, res, url, referer);
+}
+
+// /sg: segmentos (token da pasta + ficheiro). /seg: chave AES e tudo o que não
+// tenha um nome simples (token do URL inteiro).
+app.all('/sg/:token/:name.ts', (req, res) => {
+  const t = readToken(req, res, 'd');
+  if (!t) return;
+  const url = segmentUrl(t, req.params.name);
+  return url ? serveSegment(req, res, url, t.r) : res.status(400).send('Bad request');
+});
+app.all('/seg/:token.ts', (req, res) => {
+  const t = readToken(req, res, 'u');
+  if (t) return serveSegment(req, res, t.u, t.r);
 });
 
 app.all(/^\/dseg\/([^/]+)(\/.+)$/, (req, res) => {

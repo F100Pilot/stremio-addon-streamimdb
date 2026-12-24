@@ -1,43 +1,17 @@
 'use strict';
-// Fontes que funcionam a partir de IPs de datacenter (Vercel) — só axios,
-// sem browser/Puppeteer. Ao contrário do streamimdb.me/Cloudflare Turnstile,
-// estas não bloqueiam pedidos server-side.
+// As fontes de vídeo, só por HTTP.
 //
 // 1. VixSrc (vixsrc.to)  — extrai master m3u8 via token da página embed
-// 2. Vidlink (vidlink.pro) — API que devolve playlist directa
+// 2. Vidlink (vidlink.pro) — API que devolve um manifesto DASH
 //
 // Ambas usam TMDB id, por isso convertemos IMDb → TMDB primeiro.
 const { web } = require('./net');
 const { UA } = require('./config');
 const { convertImdbToTmdb } = require('./tmdb');
 const prefetch = require('./prefetch');
+const { normalizeLang } = require('./langs');
 
 const TIMEOUT = 10000;
-
-// ── Legendas ─────────────────────────────────────────────────────────────────
-const LANG_MAP = {
-  english: 'en', portuguese: 'pt', 'portuguese (brazil)': 'pt-BR', 'brazilian portuguese': 'pt-BR',
-  brazilian: 'pt-BR', spanish: 'es', 'spanish (latin america)': 'es-419', french: 'fr',
-  german: 'de', italian: 'it', dutch: 'nl', russian: 'ru', arabic: 'ar', turkish: 'tr',
-  polish: 'pl', romanian: 'ro', japanese: 'ja', korean: 'ko', chinese: 'zh', hindi: 'hi',
-};
-// ISO 639-2 (códigos de 3 letras do m3u8 do VixSrc) → ISO 639-1.
-const ISO3 = {
-  eng: 'en', por: 'pt', spa: 'es', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de',
-  ita: 'it', dut: 'nl', nld: 'nl', rus: 'ru', ara: 'ar', tur: 'tr', pol: 'pl',
-  rum: 'ro', ron: 'ro', jpn: 'ja', kor: 'ko', chi: 'zh', zho: 'zh', hin: 'hi',
-  cze: 'cs', ces: 'cs', dan: 'da', gre: 'el', ell: 'el', fin: 'fi', hun: 'hu',
-  nor: 'no', swe: 'sv',
-};
-function normalizeLang(raw) {
-  if (!raw) return null;
-  const s = String(raw).trim().toLowerCase().replace(/^forced-/, '');
-  if (ISO3[s]) return ISO3[s];
-  if (LANG_MAP[s]) return LANG_MAP[s];
-  if (/^[a-z]{2}(-[a-z0-9]{2,4})?$/i.test(s)) return s;
-  for (const [name, code] of Object.entries(LANG_MAP)) if (s.includes(name)) return code;
-  return s || null;
-}
 
 // Extrai legendas do HTML embed do VixSrc. O player guarda-as num array JSON
 // (ex.: "subtitles":[{"url":"...","lang":"English"}] ou playerjs tracks).
@@ -273,16 +247,8 @@ function vidlinkDashUrl(mpdUrl, headers) {
   return `${VIDLINK_PROXY}/sacdn${u.pathname}?${[u.search.slice(1), extra].filter(Boolean).join('&')}`;
 }
 
-// O Vidlink dá a língua por extenso e no próprio idioma ("português").
-const NATIVE_LANG = {
-  'português': 'pt', 'português (br)': 'pt-br', 'français': 'fr', 'español': 'es', 'deutsch': 'de',
-  'italiano': 'it', 'русский': 'ru', '中文': 'zh', '日本語': 'ja', '한국어': 'ko', 'हिन्दी': 'hi',
-  'বাংলা': 'ben', 'اَلْعَرَبِيَّةُ': 'ar', 'العربية': 'ar', 'اُردُو': 'urd', 'ਪੰਜਾਬੀ': 'pan',
-  'indonesian': 'id', 'malay': 'ms', 'filipino': 'fil', 'kiswahili': 'swa', 'türkçe': 'tr', 'tiếng việt': 'vi',
-};
 // Legendas do próprio Vidlink (`stream.captions`): são as do ficheiro que está a
 // tocar, logo em sincronia. Aceita lista ou mapa, com os nomes de campo usuais.
-const captionLang = raw => NATIVE_LANG[String(raw || '').trim().toLowerCase()] || normalizeLang(raw);
 function vidlinkCaptions(stream) {
   const raw = stream && stream.captions;
   const lista = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : [];
@@ -292,7 +258,7 @@ function vidlinkCaptions(stream) {
     const url = c && (c.url || c.file || c.src);
     if (!/^https?:/.test(url || '') || vistos.has(url)) continue;
     vistos.add(url);
-    out.push({ url, lang: captionLang(c.language || c.lang || c.label), referer: VIDLINK_REF + '/' });
+    out.push({ url, lang: normalizeLang(c.language || c.lang || c.label), referer: VIDLINK_REF + '/' });
   }
   console.log(`[dc:vidlink] ${out.length} legenda(s) própria(s)`);
   return out;
@@ -403,6 +369,7 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   if (!vidDone) {
     partial = true;
     console.log(`[dc:vidlink] lento — a lista segue sem ele; fica guardado para a próxima abertura`);
+    for (const [k, e] of lateVidlink) if (Date.now() - e.ts > LATE_TTL) lateVidlink.delete(k);
     vidP.then(r => { if (r && r.length) lateVidlink.set(key, { streams: r, ts: Date.now() }); });
   } else if (memo) {
     lateVidlink.delete(key);
@@ -429,4 +396,4 @@ async function checkVidlink(tmdbId) {
   return { ok: !!(r && r.length) };
 }
 
-module.exports = { vidlinkCaptions, fetchFromDatacenterSources, vidlinkDashUrl, checkVixsrc, checkVidlink, parseVixPage, vixMasterUrl };
+module.exports = { fetchFromDatacenterSources, checkVixsrc, checkVidlink, detectQuality };

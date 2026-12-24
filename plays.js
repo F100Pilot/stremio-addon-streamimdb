@@ -18,7 +18,7 @@ function who(req) {
 }
 
 function middleware(req, res, next) {
-  const rota = req.path.match(/^\/(hls|seg|sub|dash|dseg)\//)?.[1];
+  const rota = req.path.match(/^\/(hls|sg|seg|sub|dash|dseg)\//)?.[1];
   if (!rota) return next();
   const agora = Date.now();
   const quem = who(req);
@@ -34,7 +34,8 @@ function middleware(req, res, next) {
       if (rota === 'hls') {
         master = !t.s;
         detalhe = t.s ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
-      } else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
+      } else if (rota === 'sg') detalhe = `${t.d.split('/').slice(-3, -1).join('/')}/${req.path.split('/')[3]}`;
+      else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
     } catch { /* fica sem detalhe */ }
   }
   if (!play || (master && play.passos.length > 1)) {
