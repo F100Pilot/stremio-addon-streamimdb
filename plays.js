@@ -32,7 +32,7 @@ function middleware(req, res, next) {
     try {
       const t = JSON.parse(Buffer.from(req.path.split('/')[2].split('.')[0], 'base64url').toString());
       if (rota === 'hls') {
-        master = !t.s;
+        master = !t.s && !t.b;
         detalhe = t.s ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
       } else if (rota === 'sg') detalhe = `${t.d.split('/').slice(-3, -1).join('/')}/${req.path.split('/')[3]}`;
       else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
@@ -52,6 +52,7 @@ function middleware(req, res, next) {
   // `finish` = enviado por inteiro; `close` sem ele = o leitor desligou a meio.
   res.on('close', () => {
     passo.status = res.statusCode;
+    if (res.locals.motivo) passo.motivo = res.locals.motivo;   // recusado ou renovado
     passo.dur = +((Date.now() - agora) / 1000).toFixed(1);
     if (!res.writableFinished) passo.cortado = true;
   });

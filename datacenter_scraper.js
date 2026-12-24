@@ -386,6 +386,26 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   return streams;
 }
 
+// Renova UMA fonte de um título, para um endereço guardado que já não serve.
+// Os leitores repetem o pedido várias vezes seguidas: respondem todos com a mesma
+// procura, durante um minuto.
+const SOURCES = { VixSrc: tryVixsrc, Vidlink: tryVidlink };
+const renewals = new Map();   // "id|fonte" → { p, ts }
+function renewSource(id, source) {
+  const m = /^(tt\d+)(?::(\d+):(\d+))?$/.exec(id || '');
+  if (!m || !Object.hasOwn(SOURCES, source)) return Promise.resolve(null);
+  const key = `${id}|${source}`;
+  for (const [k, e] of renewals) if (Date.now() - e.ts > 60 * 1000) renewals.delete(k);
+  if (!renewals.has(key)) {
+    const p = convertImdbToTmdb(m[1])
+      .then(t => (t ? SOURCES[source](t.id, m[2] ? 'series' : 'movie', m[2], m[3]) : null))
+      .then(r => (r && r[0]) || null)
+      .catch(() => null);
+    renewals.set(key, { p, ts: Date.now() });
+  }
+  return renewals.get(key).p;
+}
+
 // Teste ponta-a-ponta (até ao master) para o health check.
 async function checkVixsrc(tmdbId) {
   const r = await tryVixsrc(tmdbId, 'movie', null, null);
@@ -396,4 +416,4 @@ async function checkVidlink(tmdbId) {
   return { ok: !!(r && r.length) };
 }
 
-module.exports = { fetchFromDatacenterSources, checkVixsrc, checkVidlink, detectQuality };
+module.exports = { fetchFromDatacenterSources, renewSource, checkVixsrc, checkVidlink, detectQuality };

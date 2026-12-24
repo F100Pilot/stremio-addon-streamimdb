@@ -43,6 +43,11 @@ let alertSent  = false;
 let lastMsg    = '';
 let lastCheckAt = null;
 let lastDetail = {};
+// O Vidlink falha uns minutos de cada vez e recupera sozinho: avisar logo dava dois
+// emails por cada soluço. Só se avisa à 3.ª verificação seguida (~15 min).
+const DEGRADED_CHECKS = 3;
+let degradedRun   = 0;
+let degradedAlert = false;   // saiu o aviso? (sem ele também não há "reposta")
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -192,10 +197,10 @@ async function healthCheck() {
     }
 
     // "Degradado" = uma fonte viva, outra em baixo. Ainda serve streams, mas
-    // sem alternativa se a que resta cair. Avisa uma única vez na transição,
-    // para não repetir o mesmo alerta de 5 em 5 minutos.
+    // sem alternativa se a que resta cair. Avisa uma única vez por avaria.
     if (result.degraded) {
-      if (lastStatus !== 'degraded') {
+      if (++degradedRun >= DEGRADED_CHECKS && !degradedAlert) {
+        degradedAlert = true;
         console.log(`[health] ⚠ DEGRADADO: ${result.message}`);
         await sendAlert(
           result.slow
@@ -208,7 +213,9 @@ async function healthCheck() {
       }
       lastStatus = 'degraded';
     } else {
-      if (lastStatus === 'degraded') {
+      degradedRun = 0;
+      if (degradedAlert) {
+        degradedAlert = false;
         console.log('[health] ✓ redundância reposta');
         await sendAlert('✅ <b>StreamIMDb — Redundância reposta</b>', result.message);
       }

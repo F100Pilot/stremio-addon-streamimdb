@@ -3,6 +3,7 @@
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_PRIVATE = '1';
 process.env.HEALTH_CHECK_INTERVAL_MS = '0';
+process.env.PROXY_SECRET = process.env.SECRET_PARA_TESTE = 'segredo-de-teste';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
@@ -14,7 +15,7 @@ const SEG = crypto.randomBytes(50000);
 const KEY = crypto.randomBytes(16);
 const SRT = '1\r\n00:00:01,000 --> 00:00:02,500\r\nAjudá-la não é fácil\r\n';
 let cdn, C, B, sign, falhas = 0;
-const pedidos = [];
+const pedidos = [], renovacoes = [];
 
 const livre = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const get = (url, headers = {}, method = 'GET') => fetch(url, { headers, method }).then(async r => ({ status: r.status, h: r.headers, buf: Buffer.from(await r.arrayBuffer()) }));
@@ -25,6 +26,7 @@ before(async () => {
     const u = new URL(req.url, 'http://x');
     pedidos.push({ path: u.pathname, ref: req.headers.referer });
     const ok = (type, body, extra = {}) => { res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, ...extra }); res.end(body); };
+    if (u.pathname === '/recusado') { res.writeHead(403); return res.end(); }
     if (u.pathname === '/playlist/1') return ok('text/plain', '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italian",DEFAULT=YES,LANGUAGE="ita",URI="/p?type=audio&rendition=ita"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",DEFAULT=NO,LANGUAGE="eng",URI="/p?type=audio&rendition=eng"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Italian",LANGUAGE="ita",URI="/p?type=subtitle"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Portuguese",LANGUAGE="por",URI="/p?type=subtitle"\n#EXT-X-STREAM-INF:BANDWIDTH=4,RESOLUTION=1920x1080\n/p?type=video&rendition=1080p\n#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720\n/p?type=video&rendition=720p\n');
     if (u.pathname === '/p' && u.searchParams.get('type') === 'subtitle') return ok('text/plain', '#EXTM3U\n#EXTINF:9,\n/s/subs-0.vtt?t=1\n#EXT-X-ENDLIST\n');
     if (u.pathname === '/p') return ok('text/plain', '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/storage/enc.key",IV=0x1\n' + [0, 1, 2, 3].map(i => `#EXTINF:4.0,\nhttp://${req.headers.host}/v/000${i}-1.html?token=T&expires=9\n`).join('') + '#EXT-X-ENDLIST\n');
@@ -50,6 +52,13 @@ before(async () => {
   process.env.PORT = String(port);
   process.env.SERVER_URL = B = `http://127.0.0.1:${port}`;
   ({ sign } = require('../proxy_token'));
+  // A "procura" de uma fonte dá sempre o endereço bom da CDN falsa.
+  const d = require('../datacenter_scraper');
+  d.renewSource = async (id, f) => {
+    renovacoes.push(`${id}|${f}`);
+    if (id === 'tt9') return null;
+    return f === 'Vidlink' ? { url: C + '/sacdn/x.mpd?host=https%3A%2F%2Fcdn', referer: 'https://vidlink.pro/' } : { url: C + '/playlist/1', referer: 'https://vixsrc.to/embed/2' };
+  };
   require('../server');
   for (let i = 0; i < 40; i++) { if (await fetch(B + '/health').catch(() => null)) return; await new Promise(r => setTimeout(r, 100)); }
 });
@@ -119,7 +128,32 @@ test('/sg só dá ficheiros da pasta assinada', async () => {
   for (const p of ['..%2Fstorage%2Fenc.key', '%2e%2e', '..', 'a%3Fb', '%252e']) assert.notEqual(await st(p), 200, p);
 });
 
-test('tokens forjados, expirados ou sem validade são recusados', async () => {
+// O Stremio guarda as listas: um endereço de há horas ou dias tem de abrir.
+const ha = (dias, f) => { const agora = Date.now; Date.now = () => agora() - dias * 86400e3; try { return f(); } finally { Date.now = agora; } };
+test('endereços guardados pelo Stremio abrem', async () => {
+  const antigo = Buffer.from(JSON.stringify({ u: C + '/playlist/1', r: 'https://vixsrc.to/' })).toString('base64url');
+  const { SECRET_PARA_TESTE } = process.env;
+  const mac = crypto.createHmac('sha256', SECRET_PARA_TESTE).update(antigo).digest('base64url');
+  assert.match(await text(`${B}/hls/${antigo}.${mac}.m3u8`), /EXTM3U/, 'sem validade, de antes da mudança');
+  assert.equal(renovacoes.length, 0);
+
+  const velho = ha(5, () => hls(C + '/ja-nao-ha', { i: 'tt1:2:3', f: 'VixSrc', m: 720 }));
+  const m = await text(velho);
+  assert.match(m, /1280x720/); assert.doesNotMatch(m, /1920x1080/, 'mantém o 720p da entrada');
+  assert.deepEqual(renovacoes, ['tt1:2:3|VixSrc']);
+  assert.match(await text(hls(C + '/recusado', { i: 'tt1', f: 'VixSrc' })), /EXTM3U/, 'a fonte já não o aceita (403)');
+  assert.match(await text(`${B}/dash/${ha(5, () => sign({ u: C + '/x', i: 'tt1', f: 'Vidlink' }))}.mpd`), /<MPD>/);
+
+  assert.equal((await get(hls(C + '/recusado', { i: 'tt9', f: 'VixSrc' }))).status, 502, 'título que já não existe');
+  assert.equal((await get(ha(5, () => hls(C + '/playlist/1')))).status, 400, 'expirado sem título');
+  assert.equal((await get(velho.replace(/..\.m3u8$/, 'xx.m3u8'))).status, 400, 'forjado não se renova');
+  const h = JSON.parse(await text(B + '/health')).enderecos;
+  assert.equal(h.renovados, 3); assert.ok(h.recusados.assinatura >= 1 && h.recusados.expirado >= 1);
+  const plays = await text(B + '/plays');
+  assert.match(plays, /"motivo":"renovado"/); assert.match(plays, /"motivo":"assinatura"/); assert.doesNotMatch(plays, /tt1/);
+});
+
+test('tokens forjados ou expirados são recusados', async () => {
   const t = sign({ u: C + '/v/0000-1.html' });
   assert.equal((await get(`${B}/seg/${t}.ts`)).status, 200);
   assert.equal((await get(`${B}/seg/${t.slice(0, -2)}xx.ts`)).status, 400);

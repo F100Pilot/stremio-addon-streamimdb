@@ -27,20 +27,17 @@ function capQuality(q) {
   return max && h > max ? `${max}p` : q;
 }
 
-function makeHlsProxyUrl(streamUrl, referer, maxH) {
-  const token = sign({ u: streamUrl, r: referer, ...(maxH ? { m: maxH } : {}) });
-  return `${SERVER_BASE}/hls/${token}.m3u8`;
+// O endereço leva o título (`i`) e a fonte (`f`): o Stremio guarda as listas e
+// volta a usá-las horas ou dias depois, e assim o servidor consegue renovar um
+// endereço que já passou do prazo (ver openMaster em server.js).
+function makeVideoUrl(s, id) {
+  const token = sign({ u: s.url, r: s.referer, i: id, f: s.source, ...(s.maxH ? { m: s.maxH } : {}) });
+  return s.kind === 'dash' ? `${SERVER_BASE}/dash/${token}.mpd` : `${SERVER_BASE}/hls/${token}.m3u8`;
 }
 
-// Manifesto DASH (.mpd, Vidlink): /dash reescreve-o para os segmentos também
-// passarem por nós (a CDN exige Referer, que o Stremio não manda).
-function makeDashProxyUrl(mpdUrl, referer, maxH) {
-  const token = sign({ u: mpdUrl, r: referer, ...(maxH ? { m: maxH } : {}) });
-  return `${SERVER_BASE}/dash/${token}.mpd`;
-}
-
+// 30 dias: as legendas vêm na mesma lista guardada e não se renovam.
 function makeSubProxyUrl(subUrl, referer) {
-  const token = sign({ u: subUrl, r: referer });
+  const token = sign({ u: subUrl, r: referer }, 30);
   return `${SERVER_BASE}/sub/${token}.vtt`;
 }
 
@@ -72,7 +69,7 @@ builder.defineStreamHandler(async (args) => {
         return capavel ? [s, { ...s, quality: `${ALT_H}p`, maxH: ALT_H, alt: true }] : [s];
       });
       const streams = expanded.map(s => {
-        const streamUrl = (s.kind === 'dash' ? makeDashProxyUrl : makeHlsProxyUrl)(s.url, s.referer, s.maxH);
+        const streamUrl = makeVideoUrl(s, args.id);
 
         // Idiomas de ÁUDIO (faixas do master m3u8, anotadas em scraper.js).
         // É esta a informação que interessa para escolher o stream — a VixSrc
@@ -128,10 +125,11 @@ builder.defineStreamHandler(async (args) => {
           behaviorHints: type === 'series' ? { bingeGroup: `streamimdb-${imdbId}` } : undefined,
         };
       });
-      return { streams };
+      // Pede-se ao Stremio que não reutilize a lista por muito tempo.
+      return { streams, cacheMaxAge: streams.length ? 5 * 60 : 0 };
     }
 
-    return { streams: [] };
+    return { streams: [], cacheMaxAge: 0 };
   } catch (err) {
     console.error(`[handler] Erro inesperado: ${err.message}`);
     return { streams: [] };

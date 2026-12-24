@@ -54,3 +54,24 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
   assert.ok(r.some(s => /720p · Vidlink/.test(s.title)) && r.some(s => /1080p · Vidlink/.test(s.title)));
   for (const id of ['tt1:../../x:1', 'tt1/../', 'ttabc', 'tt1:1']) assert.deepEqual((await get('stream', 'series', id)).streams, [], id);
 });
+
+test('renovar uma fonte: só ids e fontes conhecidas', async () => {
+  const { renewSource } = require('../datacenter_scraper');
+  assert.match((await renewSource('tt1:1:2', 'VixSrc')).url, /vixsrc\.to\/playlist/);
+  assert.equal((await renewSource('tt1', 'Vidlink')).kind, 'dash');
+  for (const [i, f] of [['tt1/../x', 'VixSrc'], ['tt1', 'constructor'], [undefined, undefined]]) assert.equal(await renewSource(i, f), null);
+});
+
+test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', async () => {
+  const axios = require('axios'), avisos = [];
+  process.env.ALERT_WEBHOOK = 'https://aviso/'; axios.post = async (_, b) => { avisos.push(b.text); };
+  const antes = web.get; let vivo = false;
+  web.get = async (u, o) => (u.includes('vidlink.pro/api') && !vivo ? { status: 200, data: null } : antes(u, o));
+  const { healthCheck } = require('../health');
+  await healthCheck(); await healthCheck(); vivo = true; await healthCheck();
+  assert.equal(avisos.length, 0);
+  vivo = false; for (let i = 0; i < 5; i++) await healthCheck();
+  assert.equal(avisos.length, 1); assert.match(avisos[0], /Fonte em baixo/);
+  vivo = true; await healthCheck(); await healthCheck();
+  assert.equal(avisos.length, 2); assert.match(avisos[1], /reposta/);
+});

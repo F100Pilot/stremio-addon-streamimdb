@@ -14,7 +14,8 @@ const addonInterface = require('./addon');
 const { web } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
-const { verify } = require('./proxy_token');
+const tokens = require('./proxy_token');
+const sources = require('./datacenter_scraper');
 const { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl } = require('./hls_rewrite');
 const { loadSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
@@ -64,6 +65,7 @@ app.get('/health', (req, res) => {
     health: getHealthStatus(),
     prefetch: prefetch.prefetchStats(),
     chaveTmdb: TMDB_KEY_ORIGIN,
+    enderecos: tokens.stats,
     memory: { heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal), rssMB: mb(mem.rss) },
   });
 });
@@ -85,12 +87,19 @@ app.use(['/hls', '/sg', '/seg', '/sub', '/dash', '/dseg'], (req, res, next) => {
   next();
 });
 
-// Lê o token do URL; responde 400 e devolve null se for forjado ou tiver expirado.
-function readToken(req, res, field) {
-  const t = verify(req.params.token);
-  if (t?.[field]) return t;
+// Responde 400 e deixa o motivo no /health e no /plays.
+function refuse(res, state) {
+  const motivo = state === 'expirado' ? 'expirado' : 'assinatura';
+  tokens.stats.recusados[motivo]++;
+  res.locals.motivo = motivo;
   res.status(400).send('Bad request');
   return null;
+}
+
+// Lê o token do URL; devolve null (já respondido) se for forjado ou tiver expirado.
+function readToken(req, res, field, token = req.params.token) {
+  const { data, state } = tokens.read(token);
+  return state === 'ok' && data[field] ? data : refuse(res, state);
 }
 
 function cdnHeaders(referer) {
@@ -129,16 +138,39 @@ const prefetchIO = {
   },
 };
 
+// Abre o manifesto de um token. Se o prazo passou, ou a fonte já não aceita o
+// endereço, procura-se a mesma fonte de novo e serve-se essa: uma lista guardada
+// pelo Stremio há dias abre na mesma. Devolve { t, up }, ou null (já respondido).
+async function openMaster(req, res, timeout) {
+  let { data: t, state } = tokens.read(req.params.token);
+  const renovavel = !!(t?.i && t.f);
+  if (!t?.u || (state !== 'ok' && !renovavel)) return refuse(res, state);
+
+  let up = null;
+  if (state === 'ok') {
+    try { up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout); }
+    catch (e) { if (!renovavel) throw e; }
+  }
+  if (up?.status !== 200 && renovavel) {
+    const s = await sources.renewSource(t.i, t.f);
+    if (s) {
+      t = { ...t, u: s.url, r: s.referer };
+      up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout);
+      if (up.status === 200) { tokens.stats.renovados++; res.locals.motivo = 'renovado'; }
+    }
+  }
+  if (up?.status === 200) return { t, up };
+  console.log(`[proxy] ✗ manifesto ${up?.status || 'sem resposta'}: ${t.u.substring(0, 70)}`);
+  res.status(502).send('CDN error');
+  return null;
+}
+
 app.all('/hls/:token.m3u8', async (req, res) => {
   if (req.method === 'HEAD') return res.type(HLS_TYPE).end();
-  const t = readToken(req, res, 'u');
-  if (!t) return;
   try {
-    const up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, 10000);
-    if (up.status !== 200) {
-      console.log(`[proxy/hls] ✗ CDN ${up.status} para ${t.u.substring(0, 70)}`);
-      return res.status(up.status).send('CDN error');
-    }
+    const aberto = await openMaster(req, res, 10000);
+    if (!aberto) return;
+    const { t, up } = aberto;
     sendText(res, HLS_TYPE, rewriteManifest(up.data, up.finalUrl, t.r || '', t.m));
     prefetch.onManifestServed(up.data, up.finalUrl, t.r || '', t.m, prefetchIO);
   } catch (e) {
@@ -148,11 +180,10 @@ app.all('/hls/:token.m3u8', async (req, res) => {
 });
 
 app.get('/dash/:token.mpd', async (req, res) => {
-  const t = readToken(req, res, 'u');
-  if (!t) return;
   try {
-    const up = await fetchText(t.u, t.r, 20000);
-    if (up.status !== 200) throw new Error(`HTTP ${up.status}`);
+    const aberto = await openMaster(req, res, 20000);
+    if (!aberto) return;
+    const { t, up } = aberto;
     sendText(res, 'application/dash+xml', rewriteMpd(up.data, t.u, t.r || '', t.m));
   } catch (e) {
     console.error('[proxy/dash] falhou:', e.message);
@@ -249,9 +280,10 @@ app.all('/seg/:token.ts', (req, res) => {
 });
 
 app.all(/^\/dseg\/([^/]+)(\/.+)$/, (req, res) => {
-  const t = verify(req.params[0]);
+  const t = readToken(req, res, 'o', req.params[0]);
+  if (!t) return;
   const q = req.originalUrl.indexOf('?');
-  const url = t?.o && dashSegmentUrl(t, req.params[1], q >= 0 ? req.originalUrl.slice(q) : '');
+  const url = dashSegmentUrl(t, req.params[1], q >= 0 ? req.originalUrl.slice(q) : '');
   if (!url) return res.status(400).send('Bad request');
   return proxyMedia(req, res, url, t.r);
 });

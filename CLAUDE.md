@@ -35,7 +35,12 @@ e em que passo parou.
 - Pedidos a endereços vindos de fontes usam sempre `web` (`net.js`), nunca `axios`
   directo: é o que impede uma fonte de chegar à rede de casa. A excepção são os
   alertas do `health.js`, configurados pelo dono.
-- As rotas do proxy só aceitam tokens de `proxy_token.js` (24 h). `PROXY_SECRET` no `.env`.
+- As rotas do proxy só aceitam tokens de `proxy_token.js` (24 h; legendas 30 dias).
+  `PROXY_SECRET` no `.env`. **O Stremio reutiliza listas guardadas há horas ou dias**:
+  um master expirado, ou recusado pela fonte, renova-se (`openMaster` + `renewSource`,
+  com o título e a fonte que vão no token). Nunca invalidar endereços já entregues —
+  em 24/12/2026 isso deixou o Stremio sem abrir nada. `/health` (`enderecos`) e
+  `/plays` (`motivo`) mostram os recusados e os renovados.
 - `/dseg` e `/sg` validam o caminho **depois** de normalizado.
 - Média nunca sai como `text/html` (a VixSrc disfarça os segmentos de `.html`).
 - O repositório é público: nada de chaves, domínios ou emails novos nos ficheiros.
