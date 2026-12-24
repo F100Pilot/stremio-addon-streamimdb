@@ -1,0 +1,128 @@
+'use strict';
+// O servidor real contra uma CDN falsa em 127.0.0.1.
+process.env.NODE_ENV = 'test';
+process.env.ALLOW_PRIVATE = '1';
+process.env.HEALTH_CHECK_INTERVAL_MS = '0';
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const net = require('net');
+
+const SEG = crypto.randomBytes(50000);
+const KEY = crypto.randomBytes(16);
+const SRT = '1\r\n00:00:01,000 --> 00:00:02,500\r\nAjudá-la não é fácil\r\n';
+let cdn, C, B, sign, falhas = 0;
+const pedidos = [];
+
+const livre = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const get = (url, headers = {}, method = 'GET') => fetch(url, { headers, method }).then(async r => ({ status: r.status, h: r.headers, buf: Buffer.from(await r.arrayBuffer()) }));
+const text = async url => { const r = await get(url); assert.equal(r.status, 200, url); return r.buf.toString(); };
+
+before(async () => {
+  cdn = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    pedidos.push({ path: u.pathname, ref: req.headers.referer });
+    const ok = (type, body, extra = {}) => { res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, ...extra }); res.end(body); };
+    if (u.pathname === '/playlist/1') return ok('text/plain', '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Italian",DEFAULT=YES,LANGUAGE="ita",URI="/p?type=audio&rendition=ita"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",DEFAULT=NO,LANGUAGE="eng",URI="/p?type=audio&rendition=eng"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Italian",LANGUAGE="ita",URI="/p?type=subtitle"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Portuguese",LANGUAGE="por",URI="/p?type=subtitle"\n#EXT-X-STREAM-INF:BANDWIDTH=4,RESOLUTION=1920x1080\n/p?type=video&rendition=1080p\n#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720\n/p?type=video&rendition=720p\n');
+    if (u.pathname === '/p' && u.searchParams.get('type') === 'subtitle') return ok('text/plain', '#EXTM3U\n#EXTINF:9,\n/s/subs-0.vtt?t=1\n#EXT-X-ENDLIST\n');
+    if (u.pathname === '/p') return ok('text/plain', '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="/storage/enc.key",IV=0x1\n' + [0, 1, 2, 3].map(i => `#EXTINF:4.0,\nhttp://${req.headers.host}/v/000${i}-1.html?token=T&expires=9\n`).join('') + '#EXT-X-ENDLIST\n');
+    if (u.pathname === '/storage/enc.key') return ok('application/octet-stream', KEY);
+    if (u.pathname.startsWith('/v/')) {
+      const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '');
+      if (m) { res.writeHead(206, { 'Content-Range': `bytes ${m[1]}-${m[2]}/${SEG.length}`, 'Content-Type': 'text/html' }); return res.end(SEG.subarray(+m[1], +m[2] + 1)); }
+      return ok('text/html', SEG);
+    }
+    if (u.pathname === '/gz-forcado') return ok('text/html', zlib.gzipSync(SEG), { 'Content-Encoding': 'gzip' });
+    if (u.pathname === '/instavel') { if (falhas++ === 0) { res.writeHead(503); return res.end(); } return ok('video/mp2t', SEG); }
+    if (u.pathname === '/s/subs-0.vtt') return ok('text/vtt', Buffer.from('WEBVTT\n\n00:01.000 --> 00:02.000\nOlá\n'));
+    if (u.pathname === '/latin1.srt') return ok('text/plain', Buffer.from(SRT, 'latin1'));
+    if (u.pathname === '/sub.gz') return ok('application/gzip', zlib.gzipSync(SRT));
+    if (u.pathname === '/bomba.gz') return ok('application/gzip', zlib.gzipSync(Buffer.alloc(40 * 1024 * 1024)));
+    if (u.pathname === '/sacdn/x.mpd') return ok('application/dash+xml', '<MPD><AdaptationSet contentType="video"><Representation id="0" height="1080"><SegmentTemplate media="/sacdn/c-$Number$.m4s?host=https%3A%2F%2Fcdn&amp;sc=A"/></Representation><Representation id="1" height="720"/></AdaptationSet><AdaptationSet contentType="audio" lang="und"><Representation id="2"/></AdaptationSet></MPD>');
+    if (u.pathname.startsWith('/sacdn/')) return ok('video/mp4', SEG);
+    res.writeHead(404); res.end('nada');
+  });
+  await new Promise(r => cdn.listen(0, '127.0.0.1', r));
+  C = `http://127.0.0.1:${cdn.address().port}`;
+  const port = await livre();
+  process.env.PORT = String(port);
+  process.env.SERVER_URL = B = `http://127.0.0.1:${port}`;
+  ({ sign } = require('../proxy_token'));
+  require('../server');
+  for (let i = 0; i < 40; i++) { if (await fetch(B + '/health').catch(() => null)) return; await new Promise(r => setTimeout(r, 100)); }
+});
+after(() => setTimeout(() => process.exit(), 50));
+
+const hls = (u, extra = {}) => `${B}/hls/${sign({ u, r: 'https://vixsrc.to/embed/1', ...extra })}.m3u8`;
+const seg = u => `${B}/seg/${sign({ u, r: 'https://vixsrc.to/' })}.ts`;
+const sub = u => `${B}/sub/${sign({ u })}.vtt`;
+const uri = l => l.match(/URI="([^"]+)"/)[1];
+
+test('HLS do master ao segmento, com inglês e português primeiro', async () => {
+  const l = (await text(hls(C + '/playlist/1'))).split('\n');
+  const audio = l.filter(x => x.includes('TYPE=AUDIO')), subs = l.filter(x => x.includes('TYPE=SUBTITLES'));
+  assert.match(audio[0], /English.*DEFAULT=YES/); assert.match(audio[1], /Italian.*DEFAULT=NO/);
+  assert.match(subs[0], /Portuguese/);
+  const v = (await text(l[l.findIndex(x => x.includes('1080')) + 1])).split('\n');
+  assert.deepEqual((await get(uri(v.find(x => x.includes('EXT-X-KEY'))))).buf, KEY);
+  const segs = v.filter(x => x.startsWith('http'));
+  assert.equal(segs.length, 4);
+  for (const s of segs) {
+    const r = await get(s);
+    assert.deepEqual(r.buf, SEG);
+    assert.equal(r.h.get('content-type'), 'video/MP2T');   // nunca text/html
+    assert.equal(r.h.get('x-content-type-options'), 'nosniff');
+  }
+  const r = await get(segs[3], { Range: 'bytes=10-19' });
+  assert.equal(r.status, 206); assert.deepEqual(r.buf, SEG.subarray(10, 20));
+  assert.ok(pedidos.filter(p => p.path.startsWith('/v/')).every(p => p.ref?.startsWith('https://vixsrc.to/')));
+  const leg = (await text(uri(subs[0]))).split('\n').find(x => x.startsWith('http'));
+  assert.match(leg, /\/sub\//); assert.match(await text(leg), /00:00:01\.000 --> 00:00:02\.000\nOlá/);
+});
+
+test('entrada 720p não traz o 1080p', async () => {
+  const m = await text(hls(C + '/playlist/1', { m: 720 }));
+  assert.doesNotMatch(m, /1920x1080/); assert.match(m, /1280x720/);
+});
+
+test('CDN que comprime à força: bytes certos e sem Content-Length errado', async () => {
+  assert.deepEqual((await get(seg(C + '/gz-forcado'))).buf, SEG);
+});
+test('um 503 da CDN repete-se uma vez', async () => assert.deepEqual((await get(seg(C + '/instavel'))).buf, SEG));
+test('segmento inexistente → 502', async () => assert.equal((await get(seg(C + '/nao-ha'))).status, 502));
+
+test('legendas: Latin-1, gz e SRT', async () => {
+  for (const p of ['/latin1.srt', '/sub.gz']) assert.equal(await text(sub(C + p)), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nAjudá-la não é fácil\n');
+});
+test('um .gz que incha não enche a memória', async () => assert.equal((await get(sub(C + '/bomba.gz'))).status, 502));
+
+test('DASH: segmentos pelo /dseg, áudio em inglês, sem sair do permitido', async () => {
+  const x = await text(`${B}/dash/${sign({ u: C + '/sacdn/x.mpd?host=https%3A%2F%2Fcdn&sc=A', r: 'https://vidlink.pro/', m: 720 })}.mpd`);
+  assert.doesNotMatch(x, /height="1080"/); assert.match(x, /contentType="audio" lang="en"/);
+  const t = sign({ o: C, h: 'https://cdn', r: 'https://vidlink.pro/' });
+  const st = p => new Promise(r => http.get({ port: new URL(B).port, host: '127.0.0.1', path: `/dseg/${t}${p}` }, x => { x.resume(); r(x.statusCode); }));
+  assert.equal(await st('/sacdn/c-1.m4s?host=https%3A%2F%2Fcdn&sc=A'), 200);
+  assert.equal(await st('/sacdn/../v/0000-1.html'), 400);
+  assert.equal(await st('/sacdn/%2e%2e/v/0000-1.html'), 400);
+  assert.equal(await st('/v/0000-1.html'), 400);
+  assert.equal(await st('/sacdn/c-1.m4s?host=http%3A%2F%2F192.168.1.1'), 400);
+});
+
+test('tokens forjados, expirados ou sem validade são recusados', async () => {
+  const t = sign({ u: C + '/v/0000-1.html' });
+  assert.equal((await get(`${B}/seg/${t}.ts`)).status, 200);
+  assert.equal((await get(`${B}/seg/${t.slice(0, -2)}xx.ts`)).status, 400);
+  const { verify } = require('../proxy_token');
+  const agora = Date.now; Date.now = () => agora() + 26 * 3600e3;
+  try { assert.equal(verify(t), null); } finally { Date.now = agora; }
+  assert.equal((await get(`${B}/seg/${t}.ts`, {}, 'POST')).status, 405);
+});
+
+test('/health e página inicial, sem títulos vistos', async () => {
+  const h = JSON.parse(await text(B + '/health'));
+  assert.equal(h.version, require('../package.json').version);
+  assert.doesNotMatch(JSON.stringify(h), /tt\d{5}/);
+  assert.match(await text(B + '/'), /StreamIMDb Connector/);
+});

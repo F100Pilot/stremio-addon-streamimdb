@@ -24,7 +24,8 @@
 //
 // Tudo falha em silêncio: a medição é um extra e nunca pode impedir um stream
 // de ser devolvido.
-const axios = require('axios');
+const { web } = require('./net');
+const { UA } = require('./config');
 
 const ENABLED     = process.env.STREAM_PROBE !== 'off';
 const SEGMENTS    = Math.max(1, parseInt(process.env.STREAM_PROBE_SEGMENTS, 10) || 3);
@@ -34,10 +35,6 @@ const PREFER_LANG = (process.env.STREAM_PREFER_LANG ?? 'en').trim().toLowerCase(
 
 const FACTOR_OK       = 1.5;
 const FACTOR_MARGINAL = 1.0;
-
-// Mesmo UA do proxy /seg: se a CDN trata de forma diferente um UA, queremos
-// medir o que o proxy vai de facto sentir, não o que um UA "bonzinho" sente.
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 // ── Parsing HLS ──────────────────────────────────────────────────────────────
 const abs = (u, base) => { try { return new URL(u, base).href; } catch { return u; } };
@@ -89,7 +86,7 @@ async function getText(url, referer, deadline) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return { status: 0, body: '', reason: 'sem tempo' };
   try {
-    const res = await axios.get(url, {
+    const res = await web.get(url, {
       headers: headersFor(referer), timeout: remaining, responseType: 'text',
       maxRedirects: 5, validateStatus: () => true, transformResponse: x => x,
     });
@@ -111,7 +108,7 @@ async function downloadSegment(seg, referer, deadline, expectedBytes) {
   const timer = setTimeout(() => ctl.abort(), remaining);
   let bytes = 0, total = null, done = false, status = 0, ttfb = null;
   try {
-    const res = await axios.get(seg.url, {
+    const res = await web.get(seg.url, {
       headers: headersFor(referer), responseType: 'stream', signal: ctl.signal,
       timeout: remaining, maxRedirects: 5, validateStatus: () => true,
     });
@@ -152,25 +149,9 @@ async function probeOne(s) {
   const referer = s.referer || '';
   const falha = (reason) => ({ klass: 'erro', factor: 0, mbps: 0, reason, ms: Date.now() - t0 });
 
-  // Ficheiro inteiro (.mp4): não há playlist nem duração por segmento. Mede-se
-  // o débito de um troço inicial e compara-se com o bitrate típico da
-  // resolução anunciada — é uma estimativa, não uma medição de tempo real.
   // DASH: o manifesto é XML e os segmentos são templates — não medido (não
   // entra nas estatísticas nem leva rótulo de lento/falhou).
   if (s.kind === 'dash') return { klass: null, factor: null, reason: 'DASH não medido', ms: 0 };
-
-  if (s.kind === 'file') {
-    const r = await downloadSegment({ url: s.url, dur: 0 }, referer, deadline, MAX_BYTES);
-    if (r.status >= 400) return falha(`ficheiro HTTP ${r.status}`);
-    if (!r.bytes) return falha(r.status ? `sem dados em ${BUDGET_MS}ms` : 'sem resposta');
-    const secs = Math.max(r.ms / 1000, 0.001);
-    const mbps = (r.bytes * 8) / secs / 1e6;
-    const nominal = { 2160: 12, 1440: 8, 1080: 5, 720: 2.5, 480: 1.2, 360: 0.8 };
-    const q = parseInt(String(s.quality), 10);
-    const expected = nominal[q] || 2.5;
-    const factor = mbps / expected;
-    return { klass: classify(factor), factor, mbps, ttfbMs: r.ttfb, segs: 0, ms: Date.now() - t0 };
-  }
 
   const m = await getText(s.url, referer, deadline);
   if (m.status !== 200) return falha(`master ${m.status ? `HTTP ${m.status}` : (m.reason || 'sem resposta')}`);
@@ -254,7 +235,7 @@ function record(source, label, p) {
   if (recent.length > 20) recent.shift();
 }
 
-// Para o /health.
+// Para o /health. Sem títulos: a página é pública e dizia o que cada um via.
 function probeStats() {
   const now = Date.now();
   const sources = {};
@@ -267,7 +248,7 @@ function probeStats() {
       slow: st.slow && live.length >= MIN_SAMPLES,
     };
   }
-  return { enabled: ENABLED, segments: SEGMENTS, budgetMs: BUDGET_MS, sources, recent: [...recent].reverse() };
+  return { enabled: ENABLED, segments: SEGMENTS, budgetMs: BUDGET_MS, sources, recent: recent.map(({ title, ...r }) => r).reverse() };
 }
 
 // Fontes que o health check deve tratar como degradadas.
@@ -331,8 +312,4 @@ function orderStreams(streams) {
     .map(x => x.s);
 }
 
-module.exports = {
-  probeStreams, orderStreams, probeStats, slowSources,
-  // Expostos para teste:
-  _internals: { parseMaster, parseSegments, classify, probeOne, median },
-};
+module.exports = { probeStreams, orderStreams, probeStats, slowSources };

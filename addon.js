@@ -3,19 +3,13 @@ const { addonBuilder } = require('stremio-addon-sdk');
 const { fetchVideoSource } = require('./scraper');
 const { sign } = require('./proxy_token');
 
-const BRIGHTPATH_BASE = 'https://brightpathsignals.com/embed';
-const PORT = process.env.PORT || 7000;
-const SERVER_BASE = (
-  process.env.RENDER_EXTERNAL_URL ||
-  process.env.SERVER_URL ||
-  `http://localhost:${PORT}`
-).replace(/\/$/, '');
+const { SERVER_BASE, VERSION } = require('./config');
 
 const manifest = {
   id: 'org.local.streamimdb',
-  version: '1.5.0',
+  version: VERSION,
   name: 'StreamIMDb Connector',
-  description: 'Stream movies and series via streamimdb.me natively inside Stremio.',
+  description: 'Stream movies and series natively inside Stremio.',
   logo: 'https://raw.githubusercontent.com/F100Pilot/stremio-addon-streamimdb/main/icon.png',
   types: ['movie', 'series'],
   catalogs: [],
@@ -26,7 +20,7 @@ const manifest = {
 const builder = new addonBuilder(manifest);
 
 // O título mostra a resolução que o leitor vai mesmo receber: o servidor corta
-// as variantes acima de MAX_STREAM_HEIGHT (ver server.js).
+// as variantes acima de MAX_STREAM_HEIGHT (ver hls_rewrite.js).
 function capQuality(q) {
   const max = parseInt(process.env.MAX_STREAM_HEIGHT ?? '0', 10) || 0;
   const h = parseInt(q, 10);
@@ -36,13 +30,6 @@ function capQuality(q) {
 function makeHlsProxyUrl(streamUrl, referer, maxH) {
   const token = sign({ u: streamUrl, r: referer, ...(maxH ? { m: maxH } : {}) });
   return `${SERVER_BASE}/hls/${token}.m3u8`;
-}
-
-// Ficheiro inteiro (.mp4 do Vidlink): não é HLS, vai pela rota /file, que
-// reencaminha Range/Content-Range para o player poder saltar no tempo.
-function makeFileProxyUrl(fileUrl, referer) {
-  const token = sign({ u: fileUrl, r: referer });
-  return `${SERVER_BASE}/file/${token}.mp4`;
 }
 
 // Manifesto DASH (.mpd, Vidlink): /dash reescreve-o para os segmentos também
@@ -73,19 +60,11 @@ function makeSubProxyUrl(subUrl, referer) {
 
 builder.defineStreamHandler(async (args) => {
   try {
-    const parts = args.id.split(':');
-    const imdbId = parts[0];
-    const type = parts.length > 1 ? 'series' : 'movie';
-    const season = parts[1] || null;
-    const episode = parts[2] || null;
-
-    const referer = type === 'series'
-      ? `${BRIGHTPATH_BASE}/tv/${imdbId}/${season}/${episode}`
-      : `${BRIGHTPATH_BASE}/movie/${imdbId}`;
-
-    const fallbackUrl = type === 'series'
-      ? `https://streamimdb.me/embed/${imdbId}/${season}/${episode}/`
-      : `https://streamimdb.me/embed/${imdbId}/`;
+    // O id entra nos URLs das fontes: só passa o formato certo.
+    const id = /^(tt\d{1,12})(?::(\d{1,4}):(\d{1,5}))?$/.exec(args.id);
+    if (!id) return { streams: [] };
+    const [, imdbId, season = null, episode = null] = id;
+    const type = season ? 'series' : 'movie';
 
     let result = null;
     try {
@@ -99,22 +78,15 @@ builder.defineStreamHandler(async (args) => {
     if (result && result.type === 'direct') {
       // Cada fonte acima de 720p aparece duas vezes: na resolução máxima e numa
       // entrada "720p" (mesma fonte; o servidor só deixa no manifesto as
-      // variantes ≤720, que arrancam muito mais depressa nestas CDNs). Só para
-      // HLS/DASH pelo nosso proxy — um ficheiro inteiro não tem variantes.
+      // variantes ≤720, que arrancam muito mais depressa nestas CDNs).
       const ALT_H = parseInt(process.env.STREAM_ALT_HEIGHT ?? '720', 10) || 0;
       const expanded = result.streams.flatMap(s => {
         const h = parseInt(s.quality, 10);
-        const capavel = ALT_H && s.proxyable !== false && s.kind !== 'file' && h > ALT_H;
+        const capavel = ALT_H && h > ALT_H;
         return capavel ? [s, { ...s, quality: `${ALT_H}p`, maxH: ALT_H, alt: true }] : [s];
       });
       const streams = expanded.map(s => {
-        const streamUrl = s.proxyable === false
-          ? s.url
-          : s.kind === 'file'
-            ? makeFileProxyUrl(s.url, s.referer || referer)
-          : s.kind === 'dash'
-            ? makeDashProxyUrl(s.url, s.referer || referer, s.maxH)
-            : makeHlsProxyUrl(s.url, s.referer || referer, s.maxH);
+        const streamUrl = (s.kind === 'dash' ? makeDashProxyUrl : makeHlsProxyUrl)(s.url, s.referer, s.maxH);
 
         // Idiomas de ÁUDIO (faixas do master m3u8, anotadas em scraper.js).
         // É esta a informação que interessa para escolher o stream — a VixSrc
@@ -152,15 +124,13 @@ builder.defineStreamHandler(async (args) => {
         const seen = new Set();
         const subtitles = (s.subtitles || []).map((t, i) => {
           const lang = toIso3(t.lang);
-          // O `id` é o que o Stremio mostra na lista de legendas. Nas externas
-          // inclui a % de correspondência ao release, para se perceber à
-          // partida quais têm hipótese de estar em sincronia.
+          // O `id` é o que o Stremio mostra na lista de legendas.
           let id = t.name ? `${lang} · ${t.name}` : `${lang}-${i}`;
           while (seen.has(id)) id = `${id}_`;
           seen.add(id);
           // As legendas externas não precisam (nem devem levar) o referer da
           // CDN de vídeo — vêm de outro sítio.
-          const ref = t.name ? null : (t.referer || s.referer || referer);
+          const ref = t.name ? null : (t.referer || s.referer);
           return { id, lang, url: makeSubProxyUrl(t.url, ref) };
         });
 
@@ -175,13 +145,7 @@ builder.defineStreamHandler(async (args) => {
       return { streams };
     }
 
-    return {
-      streams: [{
-        externalUrl: fallbackUrl,
-        name:  'StreamIMDb',
-        title: 'No stream available',
-      }]
-    };
+    return { streams: [] };
   } catch (err) {
     console.error(`[handler] Erro inesperado: ${err.message}`);
     return { streams: [] };

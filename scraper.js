@@ -1,5 +1,6 @@
 'use strict';
-const axios = require('axios');
+const { web } = require('./net');
+const { UA } = require('./config');
 const { convertImdbToTmdb } = require('./tmdb');
 const { fetchFromDatacenterSources } = require('./datacenter_scraper');
 const { resolveWithBrowser } = require('./browser_resolver');
@@ -7,7 +8,6 @@ const { fetchExternalSubtitles } = require('./subtitles_os');
 const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
 
-const AUDIO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
 // ISO 639-2 → 639-1: os manifests usam os dois formatos (LANGUAGE="ita" vs
 // LANGUAGE="it"), e no título queremos sempre o código curto.
@@ -77,8 +77,8 @@ async function annotateStreams(streams, originalLanguage = null) {
       let body = typeof s.masterBody === 'string' ? s.masterBody : null;
       delete s.masterBody;   // não fica na cache
       if (body === null) {
-        const res = await axios.get(s.url, {
-          headers: { 'User-Agent': AUDIO_UA, ...(s.referer ? { Referer: s.referer } : {}) },
+        const res = await web.get(s.url, {
+          headers: { 'User-Agent': UA, ...(s.referer ? { Referer: s.referer } : {}) },
           timeout: 8000, responseType: 'text', maxRedirects: 5, validateStatus: () => true,
         });
         body = typeof res.data === 'string' ? res.data : '';
@@ -175,19 +175,6 @@ const MAX_QUEUE = parseInt(process.env.MAX_QUEUE)    || 8;
 const cache   = new Map();
 const pending = new Map();
 let activeScrapes = 0;
-
-const mfCache = new Map();
-const MF_TTL  = 3 * 60 * 1000;
-
-function setMfCache(url, body) {
-  mfCache.set(url, { body, ts: Date.now() });
-  for (const [k, v] of mfCache) if (Date.now() - v.ts > MF_TTL) mfCache.delete(k);
-}
-function getMfCache(url) {
-  const e = mfCache.get(url);
-  if (!e || Date.now() - e.ts > MF_TTL) { mfCache.delete(url); return null; }
-  return e.body;
-}
 
 function cacheKey(imdbId, type, season, episode) {
   return `${imdbId}:${type}:${season || ''}:${episode || ''}`;
@@ -313,25 +300,13 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
   return streams ? { streams: orderStreams(streams), type: 'direct' } : null;
 }
 
-function invalidateCache(imdbId, type, season, episode) {
-  const key = cacheKey(imdbId, type, season, episode);
-  const had = cache.delete(key);
-  if (had) console.log(`[cache] Invalidado: ${key}`);
-  return had;
-}
-
 function getStatus() {
-  const now = Date.now();
-  const entries = [];
-  for (const [key, entry] of cache.entries()) {
-    entries.push({ key, ageSeconds: Math.floor((now - entry.timestamp) / 1000) });
-  }
   return {
     activeScrapes,
     maxQueue: MAX_QUEUE,
-    cache: { size: cache.size, ttlSeconds: Math.floor(CACHE_TTL / 1000), entries },
+    cache: { size: cache.size, ttlSeconds: Math.floor(CACHE_TTL / 1000) },
     probe: probeStats(),
   };
 }
 
-module.exports = { fetchVideoSource, getStatus, invalidateCache, cacheKey, getMfCache };
+module.exports = { fetchVideoSource, getStatus };

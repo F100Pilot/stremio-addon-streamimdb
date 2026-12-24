@@ -5,11 +5,17 @@ const crypto = require('crypto');
 // por processo — URLs geradas numa sessão são inválidas após reiniciar,
 // o que é aceitável (Stremio re-resolve o stream).
 const SECRET = process.env.PROXY_SECRET || crypto.randomBytes(32).toString('hex');
+// Validade: chega para um filme com pausas longas, e um endereço que se espalhe
+// deixa de servir no dia seguinte.
+const TTL_S = 24 * 60 * 60;
+
+const mac = data => crypto.createHmac('sha256', SECRET).update(data).digest();
 
 function sign(obj) {
-  const data = Buffer.from(JSON.stringify(obj)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
-  return `${data}.${sig}`;
+  // Hora arredondada: o mesmo conteúdo dá o mesmo token durante uma hora.
+  const x = (Math.floor(Date.now() / 3600e3) + 1) * 3600 + TTL_S;
+  const data = Buffer.from(JSON.stringify({ ...obj, x })).toString('base64url');
+  return `${data}.${mac(data).toString('base64url')}`;
 }
 
 function verify(token) {
@@ -17,15 +23,12 @@ function verify(token) {
   const dot = token.lastIndexOf('.');
   if (dot === -1) return null;
   const data = token.slice(0, dot);
-  const sig  = token.slice(dot + 1);
-  const expected = crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+  const sig = Buffer.from(token.slice(dot + 1), 'base64url');
+  const expected = mac(data);
+  if (sig.length !== expected.length || !crypto.timingSafeEqual(sig, expected)) return null;
   try {
-    // timingSafeEqual requires equal-length buffers
-    const sigBuf = Buffer.from(sig,      'base64url');
-    const expBuf = Buffer.from(expected, 'base64url');
-    if (sigBuf.length !== expBuf.length) return null;
-    if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
-    return JSON.parse(Buffer.from(data, 'base64url').toString());
+    const obj = JSON.parse(Buffer.from(data, 'base64url').toString());
+    return obj.x > Date.now() / 1000 ? obj : null;
   } catch {
     return null;
   }

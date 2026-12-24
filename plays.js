@@ -18,22 +18,22 @@ function who(req) {
 }
 
 function middleware(req, res, next) {
-  const rota = req.path.match(/^\/(hls|seg|sub|dash|dseg|file)\//)?.[1];
+  const rota = req.path.match(/^\/(hls|seg|sub|dash|dseg)\//)?.[1];
   if (!rota) return next();
   const agora = Date.now();
   const quem = who(req);
-  const ua = String(req.headers['user-agent'] || '(sem)').slice(0, 60);
+  const ua = String(req.headers['user-agent'] || '(sem)').slice(0, 140);
   let play = plays.find(p => p.quem === quem && agora - p.ultimo < GAP_MS);
 
-  // Um master (token sem `b`, a base do manifesto pai) abre um arranque novo.
+  // Um master (token sem `s`, a marca das sub-playlists) abre um arranque novo.
   let master = rota === 'dash';
   let detalhe = '';
   if (rota !== 'dseg') {
     try {
       const t = JSON.parse(Buffer.from(req.path.split('/')[2].split('.')[0], 'base64url').toString());
       if (rota === 'hls') {
-        master = !t.b;
-        detalhe = t.b ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
+        master = !t.s;
+        detalhe = t.s ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
       } else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
     } catch { /* fica sem detalhe */ }
   }

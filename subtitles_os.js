@@ -9,7 +9,7 @@
 //
 // O addon não diz o nome do release, por isso não há % de correspondência: a
 // ordem é a dele. Se falhar, os streams ficam só com as legendas da fonte.
-const axios = require('axios');
+const { web } = require('./net');
 
 const BASE    = (process.env.SUBTITLES_ADDON || 'https://opensubtitles-v3.strem.io').replace(/\/+$/, '');
 const ENABLED = process.env.OPENSUBTITLES !== 'off';
@@ -26,7 +26,7 @@ async function fetchExternalSubtitles(imdbId, type, season, episode) {
   if (!ENABLED) return [];
   const id = type === 'series' ? `${imdbId}:${season}:${episode}` : imdbId;
   try {
-    const res = await axios.get(`${BASE}/subtitles/${type}/${encodeURIComponent(id)}.json`, {
+    const res = await web.get(`${BASE}/subtitles/${type}/${encodeURIComponent(id)}.json`, {
       timeout: TIMEOUT, validateStatus: () => true,
     });
     const todas = res.data && res.data.subtitles;

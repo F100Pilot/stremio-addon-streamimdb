@@ -1,5 +1,6 @@
 'use strict';
-const axios = require('axios');
+const axios = require('axios');   // só para os alertas: podem ir para a rede de casa
+const { web } = require('./net');
 const { slowSources } = require('./stream_probe');
 const { checkVixsrc } = require('./datacenter_scraper');
 const { subStats } = require('./sub_fetch');
@@ -7,7 +8,7 @@ const { searchStats } = require('./subtitles_os');
 let nodemailer;
 try { nodemailer = require('nodemailer'); } catch { nodemailer = null; }
 
-const CHECK_INTERVAL   = parseInt(process.env.HEALTH_CHECK_INTERVAL_MS) || 5 * 60 * 1000;
+const CHECK_INTERVAL   = parseInt(process.env.HEALTH_CHECK_INTERVAL_MS ?? '300000', 10);   // 0 desliga
 const ALERT_WEBHOOK    = process.env.ALERT_WEBHOOK;
 const TG_TOKEN         = process.env.TELEGRAM_BOT_TOKEN;
 const TG_CHAT          = process.env.TELEGRAM_CHAT_ID;
@@ -71,7 +72,7 @@ async function testVixsrc() {
 // `window.CFG` com `playerUrl`. Se isso lá está, o que falta é só o browser
 // executar o WASM; se não está, a cadeia partiu e o resolver vai falhar.
 async function testVidsrcChain() {
-  const get = (url, referer) => axios.get(url, {
+  const get = (url, referer) => web.get(url, {
     headers: {
       'User-Agent': UA,
       Accept: 'text/html,application/xhtml+xml,*/*',
@@ -286,7 +287,7 @@ function getHealthStatus() {
 }
 
 function startHealthChecks() {
-  if (CHECK_INTERVAL === 0) {
+  if (!CHECK_INTERVAL) {
     console.log('[health] Health checks desactivados (HEALTH_CHECK_INTERVAL_MS=0)');
     return null;
   }
