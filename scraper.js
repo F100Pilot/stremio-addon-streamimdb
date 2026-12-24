@@ -199,6 +199,9 @@ function getCached(key) {
 // abertura volta a pedir e apanha a que faltava.
 function setCached(key, streams, ttl) {
   cache.set(key, { streams, timestamp: Date.now(), ttl });
+  // Sem isto os títulos que ninguém reabre ficavam na memória para sempre
+  // (visto no servidor: 915 entradas, as mais antigas com 41h, TTL de 5 min).
+  for (const [k, e] of cache) if (Date.now() - e.timestamp > (e.ttl || CACHE_TTL)) cache.delete(k);
   console.log(`[cache] Guardado: ${key} (cache size: ${cache.size})`);
 }
 

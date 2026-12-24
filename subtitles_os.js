@@ -141,4 +141,4 @@ async function fetchSubtitlesForRelease(imdbId, type, season, episode, releaseNa
   return out;
 }
 
-module.exports = { fetchSubtitlesForRelease };
+module.exports = { fetchSubtitlesForRelease, OS_UA };

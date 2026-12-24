@@ -94,6 +94,10 @@ async function masterInfo(masterUrl, referer) {
       timeout: TIMEOUT, responseType: 'text', maxRedirects: 5, validateStatus: s => s < 500,
     });
     const body = typeof res.data === 'string' ? res.data : '';
+    if (res.status !== 200 || !body.includes('#EXTM3U')) {
+      return { ok: false, status: res.status, quality: null, subtitles: [], body: '',
+        why: body.slice(0, 120).replace(/\s+/g, ' '), server: res.headers && res.headers.server };
+    }
     const quality = detectQuality(body);
     const subtitles = [];
     if (body.includes('#EXT-X-MEDIA')) {
@@ -109,8 +113,8 @@ async function masterInfo(masterUrl, referer) {
       }
       if (subtitles.length) console.log(`[dc:vixsrc] ${subtitles.length} legenda(s) no master m3u8`);
     }
-    return { quality, subtitles, body };
-  } catch (e) { console.log('[dc:vixsrc] masterInfo erro:', e.message); return { quality: null, subtitles: [] }; }
+    return { ok: true, status: 200, quality, subtitles, body };
+  } catch (e) { console.log('[dc:vixsrc] masterInfo erro:', e.message); return { ok: false, status: e.code || 'erro', quality: null, subtitles: [], body: '' }; }
 }
 
 // ── VixSrc ─────────────────────────────────────────────────────────────────
@@ -122,6 +126,76 @@ const VIX_HEADERS = {
   'Referer': VIX_BASE,
   'Origin': VIX_BASE,
 };
+
+// Formas de pedir o master, por ordem de preferência. A 1.ª é a do leitor do
+// site: TODOS os `params` da página (token, expires, asn, …) e `h=1` só quando
+// a página diz `canPlayFHD = true`. As outras são as que já funcionaram noutras
+// alturas — a VixSrc muda isto de vez em quando e um 403 no master deixava a
+// fonte morta sem ninguém dar por isso (Dez/2026: 1308 falhas em 41h).
+const VIX_FORMS = [
+  { nome: 'leitor',          fhd: 'page',   lang: true,  ref: 'embed' },
+  { nome: 'leitor sem lang', fhd: 'page',   lang: false, ref: 'embed' },
+  { nome: 'h=1 sempre',      fhd: 'always', lang: true,  ref: 'site' },
+  { nome: 'sem h',           fhd: 'never',  lang: true,  ref: 'site' },
+];
+const VIX_RETRY_ALL_MS = 10 * 60 * 1000;
+let vixForm = 0;            // última forma que funcionou
+let vixAllFailedAt = 0;     // para não insistir com todas em cada título
+let vixDiag = null;         // resumo da última tentativa (sem tokens) → /health
+
+function parseVixPage(html) {
+  const bloco = html.match(/masterPlaylist\s*=\s*\{[\s\S]*?params\s*:\s*\{([\s\S]*?)\}/)?.[1] || '';
+  const params = {};
+  for (const m of bloco.matchAll(/["']?([\w-]+)["']?\s*:\s*["']([^"']*)["']/g)) params[m[1]] = m[2];
+  // Rede de segurança: a extracção antiga, se o bloco mudar de forma.
+  if (!params.token)   params.token   = html.match(/token["']\s*:\s*["']([^"']+)/)?.[1];
+  if (!params.expires) params.expires = html.match(/expires["']\s*:\s*["']([^"']+)/)?.[1];
+  return {
+    params,
+    playlist: html.match(/url\s*:\s*["']([^"']+)/)?.[1],
+    fhd: /canPlayFHD\s*=\s*true/.test(html),
+  };
+}
+
+function vixMasterUrl(page, form, lang) {
+  const u = new URL(page.playlist);
+  for (const [k, v] of Object.entries(page.params)) if (v) u.searchParams.set(k, v);
+  if (form.fhd === 'always' || (form.fhd === 'page' && page.fhd)) u.searchParams.set('h', '1');
+  if (form.lang) u.searchParams.set('lang', lang);
+  return u.toString();
+}
+
+// Pede o master até uma forma dar um manifesto → { masterUrl, referer, info } ou null.
+async function openVixMaster(page, embedUrl, lang) {
+  const insistir = Date.now() - vixAllFailedAt > VIX_RETRY_ALL_MS;
+  const ordem = [vixForm, ...VIX_FORMS.keys()].filter((v, i, a) => a.indexOf(v) === i);
+  const tentativas = [];
+  const vistos = new Set();
+  for (const i of insistir ? ordem : ordem.slice(0, 1)) {
+    const form = VIX_FORMS[i];
+    const masterUrl = vixMasterUrl(page, form, lang);
+    const referer = form.ref === 'embed' ? embedUrl : VIX_BASE + '/';
+    if (vistos.has(masterUrl + referer)) continue;
+    vistos.add(masterUrl + referer);
+    const info = await masterInfo(masterUrl, referer);
+    tentativas.push({ forma: form.nome, status: info.status, ...(info.ok ? {} : { corpo: info.why, server: info.server }) });
+    if (info.ok) {
+      vixForm = i; vixAllFailedAt = 0;
+      vixDiag = { ok: true, at: new Date().toISOString(), qualidade: info.quality, fhd: page.fhd, params: Object.keys(page.params), tentativas };
+      return { masterUrl, referer, info };
+    }
+  }
+  if (insistir) {
+    vixAllFailedAt = Date.now();
+    vixDiag = {
+      ok: false, at: new Date().toISOString(), fhd: page.fhd,
+      params: Object.entries(page.params).map(([k, v]) => (v ? k : `${k}(vazio)`)),
+      noUrl: [...new URL(page.playlist).searchParams.keys()], tentativas,
+    };
+    console.log('[dc:vixsrc] ✗ nenhuma forma do master funcionou:', JSON.stringify(tentativas));
+  }
+  return null;
+}
 
 async function tryVixsrc(tmdbId, type, season, episode) {
   const apiUrl = type === 'series'
@@ -144,26 +218,22 @@ async function tryVixsrc(tmdbId, type, season, episode) {
     if (embed.status !== 200) { console.log('[dc:vixsrc] embed HTTP', embed.status); return null; }
     const html = typeof embed.data === 'string' ? embed.data : '';
 
-    // Passo 3: extrair token, expires, playlist
-    const token    = html.match(/token["']\s*:\s*["']([^"']+)/)?.[1];
-    const expires  = html.match(/expires["']\s*:\s*["']([^"']+)/)?.[1];
-    const playlist = html.match(/url\s*:\s*["']([^"']+)/)?.[1];
-    if (!token || !expires || !playlist) { console.log('[dc:vixsrc] token/playlist não encontrados'); return null; }
-    if (parseInt(expires, 10) * 1000 - 60000 < Date.now()) { console.log('[dc:vixsrc] token expirado'); return null; }
+    // Passo 3: parâmetros da página (token, expires, …) e URL do playlist
+    const page = parseVixPage(html);
+    if (!page.params.token || !page.params.expires || !page.playlist) { console.log('[dc:vixsrc] token/playlist não encontrados'); return null; }
+    if (parseInt(page.params.expires, 10) * 1000 - 60000 < Date.now()) { console.log('[dc:vixsrc] token expirado'); return null; }
 
-    // Passo 4: master URL
+    // Passo 4: master
     // `lang` pede à VixSrc a versão na língua indicada. A VixSrc é uma fonte
     // italiana e por defeito serve o áudio italiano — daí toda a ginástica de
     // DEFAULT/reordenação em rewriteManifest. Pedir lang=en à cabeça resolve o
     // problema na origem (a reescrita fica como rede de segurança).
     // Configurável por VIXSRC_LANG.
-    const sep = playlist.includes('?') ? '&' : '?';
-    const lang = process.env.VIXSRC_LANG || 'en';
-    const masterUrl = `${playlist}${sep}token=${token}&expires=${expires}&h=1&lang=${encodeURIComponent(lang)}`;
+    const aberto = await openVixMaster(page, VIX_BASE + api.data.src, process.env.VIXSRC_LANG || 'en');
+    // Sem master não há vídeo: não se mostra uma entrada que nunca vai tocar.
+    if (!aberto) { console.log('[dc:vixsrc] master recusado — fonte fora da lista'); return null; }
+    const { masterUrl, referer: masterRef, info } = aberto;
     console.log(`[dc:vixsrc] ✓ master: ${masterUrl.substring(0, 70)}...`);
-
-    // Master: uma só busca → qualidade (RESOLUTION) + legendas de fallback.
-    const info = await masterInfo(masterUrl, VIX_BASE + '/');
 
     // Legendas: tenta o HTML embed e, se nada, o master m3u8 (#EXT-X-MEDIA).
     let subtitles = extractSubsFromHtml(html, VIX_BASE);
@@ -179,7 +249,7 @@ async function tryVixsrc(tmdbId, type, season, episode) {
     // é que se aplica: aí proxyable:false é a escolha certa.)
     // masterBody: o scraper lê dele as línguas do áudio sem voltar a pedir o
     // master ao vixsrc.to (que anda lento: o 2.º pedido custava 4s+).
-    return [{ url: masterUrl, quality: info.quality || 'Auto', proxyable: true, referer: apiUrl, subtitles, masterBody: info.body }];
+    return [{ url: masterUrl, quality: info.quality || 'Auto', proxyable: true, referer: masterRef, subtitles, masterBody: info.body }];
   } catch (e) {
     console.log(`[dc:vixsrc] erro: ${e.message}`);
     return null;
@@ -359,4 +429,10 @@ async function fetchFromDatacenterSources(imdbId, type, season, episode) {
   return streams;
 }
 
-module.exports = { fetchFromDatacenterSources, vidlinkProxyUrl, vidlinkDashUrl };
+// Teste ponta-a-ponta (até ao master) para o health check.
+async function checkVixsrc(tmdbId) {
+  const r = await tryVixsrc(tmdbId, 'movie', null, null);
+  return { ok: !!(r && r.length), diag: vixDiag };
+}
+
+module.exports = { fetchFromDatacenterSources, vidlinkProxyUrl, vidlinkDashUrl, checkVixsrc, parseVixPage, vixMasterUrl };

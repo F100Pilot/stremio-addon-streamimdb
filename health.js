@@ -1,6 +1,8 @@
 'use strict';
 const axios = require('axios');
 const { slowSources } = require('./stream_probe');
+const { checkVixsrc } = require('./datacenter_scraper');
+const { subStats } = require('./sub_fetch');
 let nodemailer;
 try { nodemailer = require('nodemailer'); } catch { nodemailer = null; }
 
@@ -45,20 +47,16 @@ let lastDetail = {};
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-// Fonte 1: VixSrc. Barato — basta a API responder com `src`.
+// Fonte 1: VixSrc, até ao master. Só a API não chega: em Dez/2026 ela dava 200
+// com `src` enquanto o master dava 403 em todos os títulos, e o estado dizia OK.
+let vixDiag = null;
 async function testVixsrc() {
   try {
-    const res = await axios.get(`https://vixsrc.to/api/movie/${TEST_TMDB}`, {
-      headers: {
-        'User-Agent': UA,
-        Accept: 'application/json, text/javascript, */*; q=0.01',
-        Referer: 'https://vixsrc.to', Origin: 'https://vixsrc.to',
-      },
-      timeout: 8000, validateStatus: () => true,
-    });
-    if (res.status !== 200) return { ok: false, message: `VixSrc HTTP ${res.status}` };
-    if (!res.data || !res.data.src) return { ok: false, message: 'VixSrc sem src na resposta' };
-    return { ok: true, message: 'VixSrc OK' };
+    const { ok, diag } = await checkVixsrc(TEST_TMDB);
+    vixDiag = diag;
+    if (ok) return { ok: true, message: 'VixSrc OK' };
+    const st = diag && !diag.ok ? diag.tentativas.map(t => t.status).join('/') : 'sem resposta útil';
+    return { ok: false, message: `VixSrc: master recusado (${st})` };
   } catch (e) {
     return { ok: false, message: `VixSrc: ${e.message}` };
   }
@@ -278,6 +276,8 @@ function getHealthStatus() {
     lastCheck: lastCheckAt,
     lastMessage: lastMsg,
     sources: lastDetail,
+    vixsrcDiag: vixDiag,
+    legendas: subStats(),
     checkInterval: Math.floor(CHECK_INTERVAL / 1000),
     telegram: TG_TOKEN ? 'configurado' : 'não configurado',
     email: getMailer() ? 'configurado' : 'não configurado',

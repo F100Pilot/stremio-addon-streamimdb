@@ -20,6 +20,7 @@ const addonInterface = require('./addon');
 const { getStatus, fetchVideoSource, invalidateCache, cacheKey, getMfCache } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const { sign, verify } = require('./proxy_token');
+const { fetchSubtitle } = require('./sub_fetch');
 
 const httpAgent  = new http.Agent({  keepAlive: true, maxSockets: 64 });
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
@@ -778,20 +779,12 @@ app.all('/sub/:encoded.vtt', async (req, res) => {
   const isGz = /\.gz(\?|$)/i.test(data.u) || /download\/(sub|file)/i.test(data.u);
 
   try {
-    const upstream = await axios.get(data.u, {
-      headers: {
-        'User-Agent': PROXY_UA,
-        ...(referer ? { Referer: referer, Origin: originFromReferer(referer) } : {}),
-      },
-      timeout: 15000, responseType: isGz ? 'arraybuffer' : 'text', maxRedirects: 5,
-      httpAgent, httpsAgent, validateStatus: s => s < 500,
-      // Sem isto o axios auto-descomprime pelo Content-Encoding e o gunzip
-      // manual abaixo receberia dados já expandidos.
-      ...(isGz ? { decompress: false } : {}),
+    const upstream = await fetchSubtitle(data.u, {
+      browserUA: PROXY_UA, binary: isGz, agents: { httpAgent, httpsAgent },
+      headers: referer ? { Referer: referer, Origin: originFromReferer(referer) } : {},
     });
     if (upstream.status !== 200) {
-      console.log(`[proxy/sub] upstream ${upstream.status} para ${data.u.substring(0, 90)}`);
-      return res.status(upstream.status).send('Subtitle error');
+      return res.status(upstream.status).type('text/plain').send(`Subtitle error: ${upstream.why}`);
     }
 
     let txt;
