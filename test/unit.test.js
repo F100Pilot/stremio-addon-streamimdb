@@ -80,6 +80,7 @@ test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', a
   stream = dash(480, { alternates: { a: dash(1080), b: dash('mau') } }); assert.equal((await lista('tt21')).quality, '1080p');
   stream = { deliveryType: 'hls', requiresProxy: true, playlist: 'https://c/h/i.m3u8', playlistHeaders: { B: '2', A: '1' } };
   const h = await lista('tt22'); assert.equal(h.kind, 'hls'); assert.equal(h.quality, '720p');
+  stream = dash('semaltura', { playlist: 'https://c/x/7-0-0-480-956/i.mpd' }); assert.equal((await lista('tt27')).quality, '480p', 'pelo nome');
   stream = dash('mau'); assert.equal(await lista('tt23'), undefined, 'recusado pela CDN');
   stream = { deliveryType: 'file', qualities: { 1080: {} } }; assert.equal(await lista('tt24'), undefined, 'não tem o título');
 

@@ -293,7 +293,9 @@ async function bestVidlink(stream) {
       });
       const body = String(m.data || '');
       if (m.status !== 200 || !/<MPD|#EXTM3U/.test(body)) return { kind, status: m.status };
-      const h = Math.max(0, ...[...body.matchAll(/\bheight="(\d+)"|RESOLUTION=\d+x(\d+)/gi)].map(x => +(x[1] || x[2])));
+      const h = Math.max(0, ...[...body.matchAll(/\bheight="(\d+)"|RESOLUTION=\d+x(\d+)/gi)].map(x => +(x[1] || x[2])))
+        // HLS sem master não traz resolução; o nome do ficheiro sim ("…-0-0-480-956/").
+        || +(/[-_](360|480|720|1080|2160)[-_]/.exec(c.playlist)?.[1] || 0);
       prefetch.putManifest(url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
       return { kind, status: 200, url, h };
     } catch (e) {
