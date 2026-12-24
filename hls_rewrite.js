@@ -9,10 +9,11 @@ const { sign } = require('./proxy_token');
 // NÃO usamos a extensão para decidir: a VixSrc serve playlists em formato de
 // query (…?type=video&rendition=480p) sem ".m3u8", por isso o contexto da
 // playlist (que tag precede a URI) é a única forma fiável de distinguir.
-function proxifyUri(rawUri, manifestUrl, ref, asPlaylist) {
+function proxifyUri(rawUri, manifestUrl, ref, asPlaylist, id) {
   let abs; try { abs = new URL(rawUri, manifestUrl).href; } catch { abs = rawUri; }
-  // `s` marca uma sub-playlist, para o /plays distinguir o master.
-  if (asPlaylist) return `${SERVER_BASE}/hls/${sign({ u: abs, r: ref, s: 1 })}.m3u8`;
+  // `s` marca uma sub-playlist, para o /plays distinguir o master; `i` é o episódio,
+  // para se saber qual é o seguinte (next_episode.js).
+  if (asPlaylist) return `${SERVER_BASE}/hls/${sign({ u: abs, r: ref, s: 1, ...(id ? { i: id } : {}) })}.m3u8`;
   const tok = sign({ u: abs, r: ref });
   // Segmentos de legenda (faixas SUBTITLES do HLS): vão por /sub, que os serve
   // como text/vtt. Pelo /seg saíam com nome .ts, e há leitores que seleccionam
@@ -106,9 +107,9 @@ function sortLines(lines, re, cmp) {
 // Reescreve um manifesto HLS inteiro, encaminhando cada URI pelo nosso proxy.
 // É sensível ao contexto: numa master playlist as URIs são sub-playlists (→/hls),
 // numa media playlist são segmentos (→/seg). A tag anterior desambigua.
-function rewriteManifest(body, manifestUrl, ref, max) {
+function rewriteManifest(body, manifestUrl, ref, max, id) {
   const lines = capHlsVariants(body, max || MAX_HEIGHT).split('\n');
-  const proxyAttr = (t, asPlaylist) => t.replace(/URI="([^"]+)"/, (_, uri) => `URI="${proxifyUri(uri, manifestUrl, ref, asPlaylist)}"`);
+  const proxyAttr = (t, asPlaylist) => t.replace(/URI="([^"]+)"/, (_, uri) => `URI="${proxifyUri(uri, manifestUrl, ref, asPlaylist, id)}"`);
   const isAudio = l => /#EXT-X-MEDIA/i.test(l) && /TYPE=AUDIO/i.test(l);
 
   // Que GROUP-IDs de áudio têm faixa inglesa? Só nesses é que forçamos o inglês
@@ -145,7 +146,7 @@ function rewriteManifest(body, manifestUrl, ref, max) {
     // caso contrário é um segmento de média (após #EXTINF, etc.) → /seg.
     const isVariant = prevTag.startsWith('#EXT-X-STREAM-INF');
     prevTag = '';
-    return isVariant ? proxifyUri(t, manifestUrl, ref, true) : segment(t);
+    return isVariant ? proxifyUri(t, manifestUrl, ref, true, id) : segment(t);
   });
 
   // O Stremio Android ignora o DEFAULT=YES e escolhe pela ordem de listagem:

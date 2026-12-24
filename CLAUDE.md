@@ -19,6 +19,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `datacenter_scraper.js` — VixSrc e Vidlink
 - `hls_rewrite.js` — reescrita dos manifestos HLS e DASH
 - `prefetch.js` — no play, adianta variante, áudio, chave e 1.os segmentos
+- `next_episode.js` — nos últimos 3 min de um episódio prepara o seguinte
+  (`/health` → `seguinte`: preparados e usados)
 - `stream_probe.js` — mede o débito por título e ordena
 - `sub_fetch.js` — descarrega legendas e converte para WebVTT; `subtitles_os.js` — legendas externas
 - `langs.js` — línguas (639-1 por dentro, 639-2 para o Stremio); `tmdb.js` — IMDb → TMDB
@@ -197,7 +199,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIXSRC_LANG` / `DASH_AUDIO_LANG` | `en` / `en` |
 | `VIDLINK_SOFT_MS` / `VIDLINK_TIMEOUT_MS` | `2000` / `30000` |
 | `VIDLINK_PROXY` / `VIDLINK_PLAYBACK_ENV` | ver `datacenter_scraper.js` |
-| `PREFETCH` | ligado; `off` desliga |
+| `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |
 | `OPENSUBTITLES` / `_LANGS` / `_MAX` / `_TIMEOUT_MS` | ligado / `por,pob,eng` / `3` / `8000` |
 | `SUBTITLES_ADDON` / `SUBS_WAIT_MS` | addon público / `3000` |

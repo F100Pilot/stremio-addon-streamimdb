@@ -49,19 +49,19 @@ async function takeMedia(url) {
   return r;
 }
 
-function warmManifest(url, ref, io) {
+function warmManifest(url, ref, io, ttl) {
   const e = manifests.get(url);
   if (e && e.exp > Date.now()) return e.p;
   const p = io.manifest(url, ref)
     .then(r => (r && r.status === 200 && String(r.data).includes('#EXTM3U') ? r : null)).catch(() => null);
-  manifests.set(url, { p, exp: Date.now() + TTL_MS });
+  manifests.set(url, { p, exp: Date.now() + ttl });
   return p;
 }
-function warmMedia(url, ref, io) {
+function warmMedia(url, ref, io, ttl) {
   const e = media.get(url);
   if ((e && e.exp > Date.now()) || bytes > MAX_BYTES) return;
   drop(url);
-  const entry = { p: null, exp: Date.now() + TTL_MS, size: 0 };
+  const entry = { p: null, exp: Date.now() + ttl, size: 0 };
   entry.p = io.media(url, ref, MAX_SEG).then(r => {
     if (media.get(url) === entry) { entry.size = r.data.length; bytes += entry.size; }
     return r;
@@ -82,14 +82,14 @@ function parseMedia(body, base) {
 }
 
 // Chamado depois de servir um manifesto. `body` é o ORIGINAL da CDN.
-function onManifestServed(body, finalUrl, ref, max, io) {
+function onManifestServed(body, finalUrl, ref, max, io, ttl = TTL_MS) {
   if (!ENABLED) return;
   purge();
   if (!body.includes('#EXT-X-STREAM-INF')) {
     // O leitor escolheu esta variante: adianta os segmentos seguintes.
     if (!/#EXTINF/.test(body) || /\.(vtt|srt)(\?|\s)/i.test(body)) return;
     const { key, segs } = parseMedia(body, finalUrl);
-    for (const u of [key, ...segs]) if (u) warmMedia(u, ref, io);
+    for (const u of [key, ...segs]) if (u) warmMedia(u, ref, io, ttl);
     return;
   }
   const lines = body.split('\n').map(l => l.trim());
@@ -104,10 +104,10 @@ function onManifestServed(body, finalUrl, ref, max, io) {
   const alvos = variantes.sort((a, b) => b.h - a.h).slice(0, 3).map(v => v.url);
   if (audio) alvos.push(abs(audio, finalUrl));
   for (const url of alvos.filter(Boolean)) {
-    warmManifest(url, ref, io).then(r => {
+    warmManifest(url, ref, io, ttl).then(r => {
       if (!r) return;
       const { key, segs } = parseMedia(String(r.data), r.finalUrl);
-      for (const u of [key, segs[0]]) if (u) warmMedia(u, ref, io);
+      for (const u of [key, segs[0]]) if (u) warmMedia(u, ref, io, ttl);
     });
   }
 }

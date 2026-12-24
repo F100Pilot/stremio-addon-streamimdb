@@ -143,6 +143,12 @@ function setCached(key, streams, ttl) {
   console.log(`[cache] Guardado: ${key} (cache size: ${cache.size})`);
 }
 
+// Prolonga uma lista já guardada (o episódio seguinte, preparado com antecedência).
+function keepCached(imdbId, type, season, episode, ttl) {
+  const e = cache.get(cacheKey(imdbId, type, season, episode));
+  if (e) { e.timestamp = Date.now(); e.ttl = ttl; }
+}
+
 async function fetchVideoSource(imdbId, type = 'movie', season = null, episode = null) {
   if (!imdbId || !imdbId.startsWith('tt')) throw new Error(`ID IMDb inválido: ${imdbId}`);
 
@@ -225,4 +231,4 @@ function getStatus() {
   };
 }
 
-module.exports = { fetchVideoSource, getStatus };
+module.exports = { fetchVideoSource, keepCached, getStatus };

@@ -16,6 +16,7 @@ const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const tokens = require('./proxy_token');
 const sources = require('./datacenter_scraper');
+const nextEp = require('./next_episode');
 const { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl } = require('./hls_rewrite');
 const { loadSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
@@ -67,6 +68,7 @@ app.get('/health', (req, res) => {
     chaveTmdb: TMDB_KEY_ORIGIN,
     enderecos: tokens.stats,
     vidlink: sources.vidlinkStats(),
+    seguinte: nextEp.nextStats(),
     memory: { heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal), rssMB: mb(mem.rss) },
   });
 });
@@ -171,7 +173,10 @@ async function openMaster(req, res, timeout) {
       }
     }
   }
-  if (up?.status === 200) return { t, up };
+  if (up?.status === 200) {
+    if (!t.s) nextEp.onPlay(t.i);
+    return { t, up };
+  }
   console.log(`[proxy] ✗ manifesto ${up?.status || 'sem resposta'}: ${(t.u || t.f).substring(0, 70)}`);
   res.status(502).send('CDN error');
   return null;
@@ -183,7 +188,8 @@ app.all('/hls/:token.m3u8', async (req, res) => {
     const aberto = await openMaster(req, res, 10000);
     if (!aberto) return;
     const { t, up } = aberto;
-    sendText(res, HLS_TYPE, rewriteManifest(up.data, up.finalUrl, t.r || '', t.m));
+    sendText(res, HLS_TYPE, rewriteManifest(up.data, up.finalUrl, t.r || '', t.m, t.i));
+    nextEp.watchHls(up.data, up.finalUrl, t.i);
     prefetch.onManifestServed(up.data, up.finalUrl, t.r || '', t.m, prefetchIO);
   } catch (e) {
     console.error('[proxy/hls] falhou:', e.message);
@@ -197,6 +203,7 @@ app.get('/dash/:token.mpd', async (req, res) => {
     if (!aberto) return;
     const { t, up } = aberto;
     sendText(res, 'application/dash+xml', rewriteMpd(up.data, t.u, t.r || '', t.m));
+    nextEp.watchDash(up.data, t.u, t.i);
   } catch (e) {
     console.error('[proxy/dash] falhou:', e.message);
     if (!res.headersSent) res.status(502).send('Proxy error');
@@ -266,6 +273,7 @@ async function proxyMedia(req, res, url, referer) {
 
 async function serveSegment(req, res, url, referer) {
   if (req.method === 'HEAD') return res.set('Accept-Ranges', 'bytes').type(mediaType(url)).end();
+  nextEp.onSegment(url, prefetchIO);
   if (!req.headers.range) {
     const pronto = await prefetch.takeMedia(url);
     if (pronto) {
@@ -297,6 +305,7 @@ app.all(/^\/dseg\/([^/]+)(\/.+)$/, (req, res) => {
   const q = req.originalUrl.indexOf('?');
   const url = dashSegmentUrl(t, req.params[1], q >= 0 ? req.originalUrl.slice(q) : '');
   if (!url) return res.status(400).send('Bad request');
+  nextEp.onSegment(url, prefetchIO);
   return proxyMedia(req, res, url, t.r);
 });
 

@@ -162,6 +162,38 @@ test('entrada por resolver: o play procura a fonte e serve o formato certo', asy
   assert.equal((await get(`${B}/dash/${sign({ u: '' })}.mpd`)).status, 400);
 });
 
+test('perto do fim, prepara o episódio seguinte — uma vez, e só aí', async () => {
+  const scraper = require('../scraper'), original = scraper.fetchVideoSource, vistos = [];
+  scraper.fetchVideoSource = async (tt, type, s, e) => {
+    vistos.push(`${tt}:${s}:${e}`);
+    return e === '3' ? null : { streams: [{ url: C + '/playlist/1?seguinte', referer: 'https://vixsrc.to/embed/9' }] };   // a temporada acaba no 2
+  };
+  const espera = () => new Promise(r => setTimeout(r, 250));
+  const seguinte = async () => JSON.parse(await text(B + '/health')).seguinte;
+  try {
+    const l = (await text(hls(C + '/playlist/1', { i: 'tt7:1:2', f: 'VixSrc' }))).split('\n');
+    const segs = (await text(l[l.findIndex(x => x.includes('1080')) + 1])).split('\n').filter(x => x.startsWith('http'));
+    for (const s of segs.slice(0, 3)) await get(s);
+    await espera(); assert.deepEqual(vistos, [], 'a meio não faz nada');
+    await get(segs[3]); await get(segs[3], { Range: 'bytes=0-9' }); await espera();
+    assert.deepEqual(vistos, ['tt7:1:3', 'tt7:2:1'], 'passa à temporada seguinte');
+    assert.equal((await seguinte()).preparados, 1);
+    const antes = pedidos.length;
+    await text(hls(C + '/playlist/1?seguinte', { i: 'tt7:2:1', f: 'VixSrc' }));
+    assert.equal(pedidos.length, antes, 'o manifesto já cá estava');
+    assert.equal((await seguinte()).usados, 1);
+
+    // DASH: 100 s em segmentos de 5 → prepara a partir do 16.
+    const n = require('../next_episode'), io = { manifest: async () => null };
+    const base = 'https://p.x/sacdn/a/i.mpd';
+    n.watchDash('<MPD mediaPresentationDuration="PT1M40S"><Representation id="2" height="480"><SegmentTemplate timescale="1000" duration="5000" media="/sacdn/a/c$RepresentationID$-$Number%05d$.m4s?host=h" startNumber="1"></SegmentTemplate></Representation></MPD>', base, 'tt8:1:1');
+    n.onSegment('https://p.x/sacdn/a/c2-00015.m4s', io); await espera(); assert.equal(vistos.length, 2);
+    n.onSegment('https://p.x/sacdn/a/c2-00016.m4s', io); await espera(); assert.equal(vistos[2], 'tt8:1:2');
+    n.watchHls('#EXTM3U\n#EXTINF:9,\nfilme.ts\n#EXT-X-ENDLIST', base, 'tt9');
+    n.onSegment('https://p.x/sacdn/a/filme.ts', io); await espera(); assert.equal(vistos.length, 3, 'filmes não têm seguinte');
+  } finally { scraper.fetchVideoSource = original; }
+});
+
 test('tokens forjados ou expirados são recusados', async () => {
   const t = sign({ u: C + '/v/0000-1.html' });
   assert.equal((await get(`${B}/seg/${t}.ts`)).status, 200);
