@@ -240,6 +240,10 @@ function originFromReferer(referer) {
 function proxifyUri(rawUri, manifestUrl, base, ref, asPlaylist) {
   let abs; try { abs = new URL(rawUri, manifestUrl).href; } catch { abs = rawUri; }
   const tok = sign({ u: abs, r: ref, b: base });
+  // Segmentos de legenda (faixas SUBTITLES do HLS): vão por /sub, que os serve
+  // como text/vtt. Pelo /seg saíam com nome .ts e octet-stream, e há leitores
+  // que seleccionam a faixa mas não mostram nada.
+  if (!asPlaylist && /\.(vtt|webvtt|srt)(\?|$)/i.test(abs)) return `${SERVER_BASE}/sub/${tok}.vtt`;
   return asPlaylist
     ? `${SERVER_BASE}/hls/${tok}.m3u8`
     : `${SERVER_BASE}/seg/${tok}.ts`;
@@ -776,7 +780,9 @@ app.all('/sub/:encoded.vtt', async (req, res) => {
   // O OpenSubtitles serve as legendas comprimidas (.gz). Nesse caso é preciso
   // pedir bytes crus e descomprimir — em modo 'text' o axios devolveria lixo
   // binário. Por isso a escolha do responseType depende do URL.
-  const isGz = /\.gz(\?|$)/i.test(data.u) || /download\/(sub|file)/i.test(data.u);
+  // As outras também vão em bytes: em modo 'text' uma legenda Latin-1 (há-as no
+  // Vidlink) já chegava com os acentos perdidos, sem o decodeSubtitle poder agir.
+  const isGz = true;
 
   try {
     const upstream = await fetchSubtitle(data.u, {

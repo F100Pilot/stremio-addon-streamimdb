@@ -4,6 +4,7 @@ const { convertImdbToTmdb } = require('./tmdb');
 const { fetchFromDatacenterSources } = require('./datacenter_scraper');
 const { resolveWithBrowser } = require('./browser_resolver');
 const { fetchExternalSubtitles } = require('./subtitles_os');
+const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
 
 const AUDIO_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
@@ -128,7 +129,17 @@ async function annotateStreams(streams, originalLanguage = null) {
 // o stream de ser devolvido.
 const SUB_ISO1 = { por: 'pt', pob: 'pt-br', eng: 'en' };
 async function addExternalSubtitles(streams, imdbId, type, season, episode) {
-  const subs = await fetchExternalSubtitles(imdbId, type, season, episode);
+  const uteis = new Set(Object.entries(SUB_ISO1).flat());
+  const vidlink = streams.filter(s => s.source === 'Vidlink' && s.subtitles && s.subtitles.length);
+  const [subs] = await Promise.all([
+    fetchExternalSubtitles(imdbId, type, season, episode),
+    // Tira as legendas mortas do Vidlink nas línguas que interessam, para as
+    // externas ocuparem o lugar delas.
+    ...vidlink.map(async s => {
+      const vivas = await Promise.all(s.subtitles.map(t => !uteis.has(t.lang) || subtitleExists(t.url, t.referer)));
+      s.subtitles = s.subtitles.filter((_, i) => vivas[i]);
+    }),
+  ]);
   if (!subs.length) return;
   for (const s of streams) {
     const tem = new Set((s.subtitles || []).map(t => String(t.lang || '').toLowerCase()));
