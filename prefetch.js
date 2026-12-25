@@ -8,10 +8,13 @@
 //
 // Só acontece com um play a sério (o master só é pedido aí), e só do lado
 // CDN → servidor: não gasta upload de casa. PREFETCH=off desliga.
+const { abs, parseMaster, parseMedia } = require('./hls_parse');
+
 const ENABLED   = process.env.PREFETCH !== 'off';
 const TTL_MS    = 60 * 1000;
 const MAX_BYTES = 60 * 1024 * 1024;   // tecto de memória para segmentos
 const MAX_SEG   = 6 * 1024 * 1024;
+const AHEAD     = 3;                  // segmentos adiantados na variante escolhida
 
 const manifests = new Map();   // url → { p, exp }   p → { status, data, finalUrl } | null
 const media     = new Map();   // url → { p, exp, size }   p → { data, type } | null
@@ -69,18 +72,6 @@ function warmMedia(url, ref, io, ttl) {
   media.set(url, entry);
 }
 
-const abs = (u, base) => { try { return new URL(u, base).href; } catch { return null; } };
-function parseMedia(body, base) {
-  const key = body.match(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/)?.[1];
-  const segs = [];
-  for (const l of body.split('\n')) {
-    const t = l.trim();
-    if (t && !t.startsWith('#')) { const u = abs(t, base); if (u) segs.push(u); }
-    if (segs.length >= 3) break;
-  }
-  return { key: key && abs(key, base), segs };
-}
-
 // Chamado depois de servir um manifesto. `body` é o ORIGINAL da CDN.
 function onManifestServed(body, finalUrl, ref, max, io, ttl = TTL_MS) {
   if (!ENABLED) return;
@@ -88,26 +79,19 @@ function onManifestServed(body, finalUrl, ref, max, io, ttl = TTL_MS) {
   if (!body.includes('#EXT-X-STREAM-INF')) {
     // O leitor escolheu esta variante: adianta os segmentos seguintes.
     if (!/#EXTINF/.test(body) || /\.(vtt|srt)(\?|\s)/i.test(body)) return;
-    const { key, segs } = parseMedia(body, finalUrl);
-    for (const u of [key, ...segs]) if (u) warmMedia(u, ref, io, ttl);
+    const { key, segs } = parseMedia(body, finalUrl, AHEAD);
+    for (const u of [key, ...segs.map(s => s.url)]) if (u) warmMedia(u, ref, io, ttl);
     return;
   }
-  const lines = body.split('\n').map(l => l.trim());
-  const variantes = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
-    const h = parseInt(lines[i].match(/RESOLUTION=\d+x(\d+)/i)?.[1], 10) || 0;
-    if (lines[i + 1] && !lines[i + 1].startsWith('#') && (!max || h <= max)) variantes.push({ h, url: abs(lines[i + 1], finalUrl) });
-  }
-  const audios = lines.filter(l => /^#EXT-X-MEDIA:.*TYPE=AUDIO/i.test(l));
+  const audios = body.split('\n').filter(l => /^#EXT-X-MEDIA:.*TYPE=AUDIO/i.test(l));
   const audio = (audios.find(l => /LANGUAGE="en/i.test(l)) || audios.find(l => /DEFAULT=YES/i.test(l)) || audios[0])?.match(/URI="([^"]+)"/)?.[1];
-  const alvos = variantes.sort((a, b) => b.h - a.h).slice(0, 3).map(v => v.url);
+  const alvos = parseMaster(body, finalUrl).filter(v => !max || v.height <= max).slice(0, 3).map(v => v.url);
   if (audio) alvos.push(abs(audio, finalUrl));
   for (const url of alvos.filter(Boolean)) {
     warmManifest(url, ref, io, ttl).then(r => {
       if (!r) return;
-      const { key, segs } = parseMedia(String(r.data), r.finalUrl);
-      for (const u of [key, segs[0]]) if (u) warmMedia(u, ref, io, ttl);
+      const { key, segs } = parseMedia(String(r.data), r.finalUrl, 1);
+      for (const u of [key, segs[0]?.url]) if (u) warmMedia(u, ref, io, ttl);
     });
   }
 }

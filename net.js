@@ -11,6 +11,7 @@ const https = require('https');
 const net = require('net');
 const dns = require('dns');
 const axios = require('axios');
+const { UA } = require('./config');
 
 const blocked = new net.BlockList();
 for (const [ip, bits] of [
@@ -77,4 +78,10 @@ async function hedged(ask, ms) {
   finally { clearTimeout(timer); ctl.abort(); }
 }
 
-module.exports = { web, isPrivate, hedged };
+// O que as CDNs exigem e o Stremio não manda.
+function cdnHeaders(referer) {
+  try { return { 'User-Agent': UA, Referer: referer, Origin: new URL(referer).origin }; }
+  catch { return { 'User-Agent': UA }; }   // sem referer, ou inválido
+}
+
+module.exports = { web, isPrivate, hedged, cdnHeaders };

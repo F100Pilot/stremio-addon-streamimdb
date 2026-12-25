@@ -2,9 +2,9 @@
 // Vidlink (vidlink.pro): API que devolve um manifesto DASH.
 const { web } = require('../net');
 const { UA } = require('../config');
-const prefetch = require('../prefetch');
 const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
+const { readManifest } = require('./manifest');
 
 const VIDLINK_REF = 'https://vidlink.pro';
 
@@ -20,7 +20,7 @@ function vidlinkDashUrl(mpdUrl, headers) {
   const cookie = Object.entries(headers && typeof headers === 'object' ? headers : {})
     .find(([k, v]) => k.toLowerCase() === 'cookie' && typeof v === 'string');
   if (!cookie) return null;
-  const sc = Buffer.from(cookie[1], 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const sc = Buffer.from(cookie[1], 'utf8').toString('base64url');
   const extra = [['host', u.origin], ['sc', sc]].map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
   return `${VIDLINK_PROXY}/sacdn${u.pathname}?${[u.search.slice(1), extra].filter(Boolean).join('&')}`;
 }
@@ -69,21 +69,11 @@ async function bestVidlink(stream) {
     const kind = c.type === 'dash' ? 'dash' : 'hls';
     const url = c.requiresProxy !== true ? c.playlist : (kind === 'dash' ? vidlinkDashUrl : vidlinkHlsUrl)(c.playlist, c.headers);
     if (!url) return null;
-    try {
-      const m = await web.get(url, {
-        headers: { 'User-Agent': UA, Referer: VIDLINK_REF + '/', Origin: VIDLINK_REF },
-        timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
-      });
-      const body = String(m.data || '');
-      if (m.status !== 200 || !/<MPD|#EXTM3U/.test(body)) return { kind, status: m.status };
-      const h = Math.max(0, ...[...body.matchAll(/\bheight="(\d+)"|RESOLUTION=\d+x(\d+)/gi)].map(x => +(x[1] || x[2])))
-        // HLS sem master não traz resolução; o nome do ficheiro sim ("…-0-0-480-956/").
-        || +(/[-_](360|480|720|1080|2160)[-_]/.exec(c.playlist)?.[1] || 0);
-      prefetch.putManifest(url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
-      return { kind, status: 200, url, h };
-    } catch (e) {
-      return { kind, status: e.code || 'erro', url, h: 0 };   // lento não é recusado: fica como "Auto"
-    }
+    const m = await readManifest(url, { 'User-Agent': UA, Referer: VIDLINK_REF + '/', Origin: VIDLINK_REF });
+    if (typeof m.status !== 'number') return { kind, status: m.status, url, h: 0 };   // lento não é recusado: fica como "Auto"
+    if (!m.ok) return { kind, status: m.status };
+    // HLS sem master não traz resolução; o nome do ficheiro sim ("…-0-0-480-956/").
+    return { kind, status: 200, url, h: m.h || +(/[-_](360|480|720|1080|2160)[-_]/.exec(c.playlist)?.[1] || 0) };
   }));
   const bons = lidos.filter(c => c && c.url).sort((a, b) => b.h - a.h);
   vidStats.ultima = {

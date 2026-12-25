@@ -24,8 +24,8 @@
 //
 // Tudo falha em silêncio: a medição é um extra e nunca pode impedir um stream
 // de ser devolvido.
-const { web, hedged } = require('./net');
-const { UA } = require('./config');
+const { web, hedged, cdnHeaders } = require('./net');
+const { parseMaster, parseMedia } = require('./hls_parse');
 
 const ENABLED     = process.env.STREAM_PROBE !== 'off';
 const SEGMENTS    = Math.max(1, parseInt(process.env.STREAM_PROBE_SEGMENTS, 10) || 3);
@@ -37,59 +37,14 @@ const HEDGE_MS        = 1200;
 const FACTOR_OK       = 1.5;
 const FACTOR_MARGINAL = 1.0;
 
-// ── Parsing HLS ──────────────────────────────────────────────────────────────
-const abs = (u, base) => { try { return new URL(u, base).href; } catch { return u; } };
-
-// Variantes do master, da melhor para a pior (altura, depois bandwidth).
-function parseMaster(body, base) {
-  const lines = body.split('\n').map(l => l.trim());
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^#EXT-X-STREAM-INF/i.test(lines[i])) continue;
-    const uri = lines[i + 1];
-    if (!uri || uri.startsWith('#')) continue;
-    out.push({
-      url: abs(uri, base),
-      bandwidth: parseInt(lines[i].match(/[^-]BANDWIDTH=(\d+)/i)?.[1] || '0', 10),
-      height:    parseInt(lines[i].match(/RESOLUTION=\d+x(\d+)/i)?.[1] || '0', 10),
-    });
-  }
-  return out.sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
-}
-
-// Primeiros `n` segmentos de uma media playlist, com a duração (#EXTINF).
-// O init segment (#EXT-X-MAP) fica de fora: não é vídeo a consumir.
-function parseSegments(body, base, n) {
-  const segs = [];
-  let dur = null;
-  for (const raw of body.split('\n')) {
-    const l = raw.trim();
-    if (l.startsWith('#EXTINF:')) { dur = parseFloat(l.slice(8)) || null; continue; }
-    if (!l || l.startsWith('#')) continue;
-    if (dur) segs.push({ url: abs(l, base), dur });
-    dur = null;
-    if (segs.length >= n) break;
-  }
-  return segs;
-}
-
 // ── Rede ─────────────────────────────────────────────────────────────────────
-function headersFor(referer) {
-  const h = { 'User-Agent': UA };
-  if (referer) {
-    h.Referer = referer;
-    try { h.Origin = new URL(referer).origin; } catch { /* referer inválido: segue sem Origin */ }
-  }
-  return h;
-}
-
 async function getText(url, referer, deadline) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return { status: 0, body: '', reason: 'sem tempo' };
   try {
     // Como o /hls: mede-se o que o leitor vai sentir.
     const res = await hedged(signal => web.get(url, {
-      headers: headersFor(referer), timeout: Math.max(1, deadline - Date.now()), responseType: 'text',
+      headers: cdnHeaders(referer), timeout: Math.max(1, deadline - Date.now()), responseType: 'text',
       maxRedirects: 5, validateStatus: () => true, transformResponse: x => x, signal,
     }), HEDGE_MS);
     return { status: res.status, body: typeof res.data === 'string' ? res.data : '' };
@@ -111,7 +66,7 @@ async function downloadSegment(seg, referer, deadline, expectedBytes) {
   let bytes = 0, total = null, done = false, status = 0, ttfb = null;
   try {
     const res = await web.get(seg.url, {
-      headers: headersFor(referer), responseType: 'stream', signal: ctl.signal,
+      headers: cdnHeaders(referer), responseType: 'stream', signal: ctl.signal,
       timeout: remaining, maxRedirects: 5, validateStatus: () => true,
     });
     status = res.status;
@@ -156,7 +111,8 @@ async function probeOne(s) {
   // Um MP4 vai directo da origem para o leitor: não passa por este servidor.
   if (s.kind === 'dash' || s.kind === 'file') return { klass: null, factor: null, reason: `${s.kind} não medido`, ms: 0 };
 
-  const m = await getText(s.url, referer, deadline);
+  // O master que a fonte acabou de ler serve (o scraper apaga-o a seguir).
+  const m = s.masterBody ? { status: 200, body: s.masterBody } : await getText(s.url, referer, deadline);
   if (m.status !== 200) return falha(`master ${m.status ? `HTTP ${m.status}` : (m.reason || 'sem resposta')}`);
 
   // Master com variantes → mede-se a de topo, que é a que o player tentará
@@ -171,7 +127,7 @@ async function probeOne(s) {
     mediaBody = v.body; mediaUrl = top.url;
   }
 
-  const segs = parseSegments(mediaBody, mediaUrl, SEGMENTS);
+  const segs = parseMedia(mediaBody, mediaUrl, SEGMENTS).segs.filter(x => x.dur);
   if (!segs.length) return { klass: null, factor: null, reason: 'sem segmentos na playlist', ms: Date.now() - t0 };
 
   // Segmentos em sequência, como um player. O relógio começa no 1.º segmento:

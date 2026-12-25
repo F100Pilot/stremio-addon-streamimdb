@@ -2,9 +2,9 @@
 // VixSrc (vixsrc.to): API → página embed → master HLS.
 const { web } = require('../net');
 const { UA } = require('../config');
-const prefetch = require('../prefetch');
 const { normalizeLang } = require('../langs');
-const { detectQuality } = require('./quality');
+const { heightLabel } = require('./quality');
+const { readManifest } = require('./manifest');
 
 const TIMEOUT = 10000;
 
@@ -43,35 +43,21 @@ function extractSubsFromHtml(html, baseUrl) {
 // Busca o master m3u8 uma única vez → qualidade (RESOLUTION) + faixas
 // #EXT-X-MEDIA:TYPE=SUBTITLES → { quality, subtitles: [{url, lang}] }.
 async function masterInfo(masterUrl, referer) {
-  try {
-    const res = await web.get(masterUrl, {
-      headers: { 'User-Agent': UA, ...(referer ? { Referer: referer } : {}) },
-      timeout: TIMEOUT, responseType: 'text', maxRedirects: 5, validateStatus: s => s < 500,
-    });
-    const body = typeof res.data === 'string' ? res.data : '';
-    if (res.status !== 200 || !body.includes('#EXTM3U')) {
-      return { ok: false, status: res.status, quality: null, subtitles: [], body: '',
-        why: body.slice(0, 120).replace(/\s+/g, ' '), server: res.headers && res.headers.server };
-    }
-    const quality = detectQuality(body);
-    const subtitles = [];
-    if (body.includes('#EXT-X-MEDIA')) {
-      for (const line of body.split('\n')) {
-        const t = line.trim();
-        if (!/^#EXT-X-MEDIA:.*TYPE=SUBTITLES/i.test(t)) continue;
-        const uri = t.match(/URI="([^"]+)"/)?.[1];
-        if (!uri) continue;
-        const name = t.match(/NAME="([^"]+)"/i)?.[1];
-        const langAttr = t.match(/LANGUAGE="([^"]+)"/i)?.[1];
-        let abs; try { abs = new URL(uri, masterUrl).href; } catch { abs = uri; }
-        subtitles.push({ url: abs, lang: normalizeLang(langAttr || name), name: name || null });
-      }
-      if (subtitles.length) console.log(`[dc:vixsrc] ${subtitles.length} legenda(s) no master m3u8`);
-    }
-    // O play pede este mesmo master a seguir: fica pronto no /hls (5 min, como a lista).
-    prefetch.putManifest(masterUrl, body, res.request?.res?.responseUrl, 5 * 60 * 1000);
-    return { ok: true, status: 200, quality, subtitles, body };
-  } catch (e) { console.log('[dc:vixsrc] masterInfo erro:', e.message); return { ok: false, status: e.code || 'erro', quality: null, subtitles: [], body: '' }; }
+  const { ok, status, body, h, server } = await readManifest(masterUrl, { 'User-Agent': UA, Referer: referer }, TIMEOUT);
+  if (!ok) return { ok, status, server, why: body.slice(0, 120).replace(/\s+/g, ' ') };
+  const subtitles = [];
+  for (const line of body.split('\n')) {
+    const t = line.trim();
+    if (!/^#EXT-X-MEDIA:.*TYPE=SUBTITLES/i.test(t)) continue;
+    const uri = t.match(/URI="([^"]+)"/)?.[1];
+    if (!uri) continue;
+    const name = t.match(/NAME="([^"]+)"/i)?.[1];
+    const langAttr = t.match(/LANGUAGE="([^"]+)"/i)?.[1];
+    let abs; try { abs = new URL(uri, masterUrl).href; } catch { abs = uri; }
+    subtitles.push({ url: abs, lang: normalizeLang(langAttr || name), name: name || null });
+  }
+  if (subtitles.length) console.log(`[dc:vixsrc] ${subtitles.length} legenda(s) no master m3u8`);
+  return { ok, status, quality: h ? heightLabel(h) : null, subtitles, body };
 }
 
 const VIX_BASE = 'https://vixsrc.to';

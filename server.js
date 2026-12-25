@@ -1,5 +1,5 @@
 'use strict';
-const { PORT, VERSION, UA, TMDB_KEY_ORIGIN } = require('./config');   // primeiro: lê o .env
+const { PORT, VERSION, TMDB_KEY_ORIGIN } = require('./config');   // primeiro: lê o .env
 
 // Regista erros não tratados sem derrubar o processo.
 process.on('unhandledRejection', err => console.error('[unhandledRejection]', err?.message || err));
@@ -11,7 +11,7 @@ const express = require('express');
 const compression = require('compression');
 const { getRouter } = require('stremio-addon-sdk');
 const addonInterface = require('./addon');
-const { web, hedged } = require('./net');
+const { web, hedged, cdnHeaders } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const tokens = require('./proxy_token');
@@ -103,12 +103,6 @@ function refuse(res, state) {
 function readToken(req, res, field, token = req.params.token) {
   const { data, state } = tokens.read(token);
   return state === 'ok' && data[field] ? data : refuse(res, state);
-}
-
-function cdnHeaders(referer) {
-  if (!referer) return { 'User-Agent': UA };
-  let origin; try { origin = new URL(referer).origin; } catch { return { 'User-Agent': UA }; }
-  return { 'User-Agent': UA, Referer: referer, Origin: origin };
 }
 
 const HEDGE_MS = 2500;

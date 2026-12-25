@@ -4,24 +4,19 @@
 // e estado vão para o /health — as legendas falhavam em silêncio e só se sabia
 // quando alguém reclamava.
 const zlib = require('zlib');
-const { web } = require('./net');
-const { UA } = require('./config');
+const { web, cdnHeaders } = require('./net');
 
 const MAX_BYTES = 5 * 1024 * 1024;        // descarregado
 const MAX_TEXT  = 10 * 1024 * 1024;       // descomprimido: trava um .gz-bomba
 
 const stats = { ok: 0, falhas: 0, porEstado: {}, ultimaFalha: null };
 
-const refHeaders = referer => {
-  try { return referer ? { Referer: referer, Origin: new URL(referer).origin } : {}; } catch { return {}; }
-};
-
 // Sempre em bytes: em modo texto uma legenda Latin-1 perdia os acentos antes de
 // a podermos descodificar.
 async function download(url, referer) {
   const res = await web.get(url, {
     // Só gzip: é o único que descomprimimos à mão.
-    headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip', ...refHeaders(referer) },
+    headers: { ...cdnHeaders(referer), 'Accept-Encoding': 'gzip' },
     timeout: 15000, responseType: 'arraybuffer', decompress: false,
     maxContentLength: MAX_BYTES, validateStatus: s => s < 500,
   });
@@ -82,7 +77,7 @@ async function loadSubtitle(url, referer) {
 async function subtitleExists(url, referer) {
   try {
     const res = await web.get(url, {
-      headers: { 'User-Agent': UA, Range: 'bytes=0-99', ...refHeaders(referer) },
+      headers: { ...cdnHeaders(referer), Range: 'bytes=0-99' },
       timeout: 2000, responseType: 'arraybuffer', maxContentLength: MAX_BYTES, validateStatus: () => true,
     });
     return ![401, 403, 404, 410].includes(res.status);

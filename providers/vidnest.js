@@ -1,165 +1,83 @@
 'use strict';
-// VidNest (vidnest.fun): API v2 com AES-GCM → HLS.
-//
-// O domínio mudou de new.vidnest.fun para promox.vidnest.fun (Dez/2026).
-// A API v2 devolve { v:2, n:<nonce>, d:<dados_cifrados> }, onde d é
-// base64url(iv(12) ‖ ciphertext ‖ tag(16)), com chave = SHA-256(n|secret).
-// O secret vem do bundle JS do vidnest.fun; VIDNEST_SECRET no .env tem prioridade.
+// VidNest (vidnest.fun): tem vários servidores, e fica-se com o primeiro que abrir.
+// A API responde { v: 2, n: <nonce>, d: <cifrado> } (ver gcm.js), com a chave
+// SHA-256(n|segredo). O segredo vem do bundle JS do site: VIDNEST_SECRET no .env
+// manda sobre o que está aqui, e VIDNEST_API serve para quando mudarem de domínio.
 const crypto = require('crypto');
 const { web } = require('../net');
 const { UA } = require('../config');
-const prefetch = require('../prefetch');
 const { normalizeLang } = require('../langs');
-const { detectQuality } = require('./quality');
+const { heightLabel } = require('./quality');
+const { readManifest } = require('./manifest');
+const { openGcm } = require('./gcm');
 
-const VN_API = process.env.VIDNEST_API || 'https://promox.vidnest.fun';
-const VN_REF = 'https://vidnest.fun';
-const VN_HEADERS = {
-  'User-Agent': UA,
-  'Origin': VN_REF,
-  'Referer': VN_REF + '/',
-};
+const API = process.env.VIDNEST_API || 'https://promox.vidnest.fun';
+const SITE = 'https://vidnest.fun';
+const REF = SITE + '/';
+const HEADERS = { 'User-Agent': UA, Origin: SITE, Referer: REF };
 const TIMEOUT = parseInt(process.env.VIDNEST_TIMEOUT_MS, 10) || 15000;
-const SERVERS = ['flixhq', 'allmovies', 'yflix'];
-
+const SERVERS = ['flixhq', 'allmovies', 'yflix'];   // da melhor qualidade para a pior
+const LANGS = ['English', 'Original Audio'];
 const DEFAULT_SECRET = 'K3p8vQ2mX9rL5wZ0fN7bG1sH4tJ6dC9_y8S3wM1nQ5pL2';
-function getSecret() { return process.env.VIDNEST_SECRET || DEFAULT_SECRET; }
 
-function makeNonce() {
-  return crypto.randomBytes(16).toString('base64url');
+// Uma resposta sem cifra passa tal como veio.
+function decryptV2(payload) {
+  if (payload?.v !== 2 || !payload.d || !payload.n) return payload;
+  const key = crypto.createHash('sha256').update(`${payload.n}|${process.env.VIDNEST_SECRET || DEFAULT_SECRET}`).digest();
+  return JSON.parse(openGcm(key, payload.d));   // null → null
 }
 
-function decryptV2(payload, diag) {
-  if (!payload || payload.v !== 2 || !payload.d || !payload.n) return payload;
-  const secret = getSecret();
-  const key = crypto.createHash('sha256').update(`${payload.n}|${secret}`).digest();
-  const raw = Buffer.from(payload.d.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  if (raw.length < 28) return null;
-  const iv = raw.subarray(0, 12);
-  const data = raw.subarray(12);
-  const tag = data.subarray(data.length - 16);
-  const ct = data.subarray(0, data.length - 16);
-  try {
-    const dec = crypto.createDecipheriv('aes-256-gcm', key, iv);
-    dec.setAuthTag(tag);
-    const plain = Buffer.concat([dec.update(ct), dec.final()]).toString('utf8');
-    if (diag) diag.decrypt = { ok: true };
-    try { return JSON.parse(plain); } catch { return plain; }
-  } catch (e) {
-    if (diag) diag.decrypt = { ok: false, erro: e.message };
-    return null;
-  }
+// Só HLS: um MP4 iria directo para o leitor, com o IP de quem vê e sem o Referer que a
+// CDN pede. Quem decide é o conteúdo: "filme.mp4/master.m3u8" é HLS.
+const usable = s => /^https?:\/\//i.test(s?.url || '') && !/\.mp4$/i.test(new URL(s.url).pathname)
+  && (!s.language || LANGS.includes(s.language));
+
+async function fetchServer(server, t) {
+  const path = t.type === 'series' ? `tv/${t.tmdbId}/${t.season}/${t.episode}` : `movie/${t.tmdbId}`;
+  const res = await web.get(`${API}/${server}/${path}`, {
+    params: { _n: crypto.randomBytes(16).toString('base64url') },
+    headers: HEADERS, timeout: TIMEOUT, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
+  });
+  if (res.status !== 200) return { status: res.status };
+  const data = decryptV2(JSON.parse(res.data));
+  if (!data) return { status: 'desencriptação falhou (o segredo rodou?)' };
+  const s = (Array.isArray(data.streams) ? data.streams : [data]).find(usable);
+  if (!s) return { status: 'sem HLS' };
+
+  const referer = (s.headers || data.headers)?.Referer || REF;
+  const m = await readManifest(s.url, { 'User-Agent': UA, Referer: referer });
+  if (!m.ok || !m.body.includes('#EXTM3U')) return { status: `manifesto ${m.status}` };
+  const subtitles = (s.subtitles || data.subtitles || []).filter(x => x && (x.url || x.file))
+    .map(x => ({ url: x.url || x.file, lang: normalizeLang(x.language || x.lang || x.label), referer }));
+  return { status: 200, stream: { url: s.url, kind: 'hls', quality: m.h ? heightLabel(m.h) : 'Auto', referer, subtitles, masterBody: m.body } };
 }
 
-async function fetchServer(server, type, tmdbId, season, episode, diag) {
-  const path = type === 'series'
-    ? `${server}/tv/${tmdbId}/${season}/${episode}`
-    : `${server}/movie/${tmdbId}`;
-  const url = `${VN_API}/${path}?_n=${makeNonce()}`;
-
-  let res;
-  try {
-    res = await web.get(url, {
-      headers: VN_HEADERS, timeout: TIMEOUT, responseType: 'text',
-      transformResponse: x => x, validateStatus: () => true,
-    });
-  } catch (e) {
-    if (diag) diag[server] = { erro: e.code || e.message };
-    return null;
+async function tryVidnest(t, diag = {}) {
+  for (const server of SERVERS) {
+    const r = await fetchServer(server, t).catch(e => ({ status: e.code || e.name }));
+    diag[server] = r.status;
+    if (!r.stream) continue;
+    console.log(`[dc:vidnest] ✓ ${r.stream.quality} (${server})`);
+    return [r.stream];
   }
-  const body = typeof res.data === 'string' ? res.data : '';
-  if (diag) diag[server] = { status: res.status, len: body.length };
-  if (res.status !== 200) return null;
-
-  let raw;
-  if (res.data && typeof res.data === 'object') raw = res.data;
-  else if (body) {
-    try { raw = JSON.parse(body); } catch { return null; }
-  }
-  if (!raw) return null;
-
-  const data = decryptV2(raw, diag);
-  if (!data || typeof data !== 'object') return null;
-
-  const streams = Array.isArray(data.streams) ? data.streams : [data];
-  for (const s of streams) {
-    const streamUrl = s && (s.url || s.file);
-    if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) continue;
-    const lang = s.language || null;
-    if (lang && !['English', 'Original Audio'].includes(lang)) continue;
-    const headers = s.headers || data.headers || {};
-    const referer = headers.Referer || VN_REF + '/';
-    const subs = (s.subtitles || data.subtitles || [])
-      .filter(t => t && (t.url || t.file))
-      .map(t => ({ url: t.url || t.file, lang: normalizeLang(t.language || t.lang || t.label) }));
-    return { url: streamUrl, referer, subtitles: subs, server };
-  }
+  console.log('[dc:vidnest] nenhum servidor serviu:', JSON.stringify(diag));
   return null;
 }
 
-async function tryVidnest(tmdbId, type, season, episode, diag) {
-  try {
-    const secretSource = process.env.VIDNEST_SECRET ? '.env' : 'default';
-    if (diag) diag.secret = secretSource;
-
-    for (const server of SERVERS) {
-      const result = await fetchServer(server, type, tmdbId, season, episode, diag);
-      if (!result) continue;
-
-      // Só HLS: um MP4 iria directo para o leitor, com o IP de quem vê e sem o Referer
-      // que a CDN pede. Decide o conteúdo, não o nome ("filme.mp4/master.m3u8" é HLS).
-      if (/\.mp4$/i.test(new URL(result.url).pathname)) continue;
-      let quality;
-      try {
-        const m = await web.get(result.url, {
-          headers: { 'User-Agent': UA, Referer: result.referer },
-          timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
-        });
-        const body = String(m.data || '');
-        if (m.status !== 200 || !body.includes('#EXTM3U')) {
-          if (diag) diag[server].master = { status: m.status, hls: false };
-          continue;
-        }
-        quality = detectQuality(body) || 'Auto';
-        prefetch.putManifest(result.url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
-      } catch (e) {
-        if (diag) diag[server].master = { erro: e.code || e.message };
-        continue;
-      }
-
-      if (diag) diag.ok = true;
-      console.log(`[dc:vidnest] ✓ hls ${quality} (${server})`);
-      return [{
-        url: result.url,
-        kind: 'hls',
-        quality,
-        referer: result.referer,
-        subtitles: (result.subtitles || []).map(s => ({ ...s, referer: result.referer })),
-      }];
-    }
-
-    console.log('[dc:vidnest] nenhum servidor respondeu com stream');
-    return null;
-  } catch (e) {
-    if (diag) diag.erro = e.code || e.message;
-    console.log(`[dc:vidnest] erro: ${e.message}`);
-    return null;
-  }
-}
-
 async function check(tmdbId) {
-  const diag = { at: new Date().toISOString(), ok: false };
-  const ok = !!(await tryVidnest(tmdbId, 'movie', null, null, diag))?.length;
-  return { ok, message: ok ? 'VidNest OK' : `VidNest: ${diag.erro || diag.decrypt?.erro || 'sem stream'}`, diag };
+  const servidores = {};
+  const ok = !!await tryVidnest({ tmdbId, type: 'movie' }, servidores);
+  const diag = { at: new Date().toISOString(), ok, segredo: process.env.VIDNEST_SECRET ? '.env' : 'default', servidores };
+  return { ok, message: ok ? 'VidNest OK' : `VidNest: ${Object.values(servidores).join(' / ')}`, diag };
 }
 
 module.exports = {
   name: 'VidNest',
   types: ['movie', 'series'],
   formats: ['hls'],
-  referer: VN_REF + '/',
+  referer: REF,
   softMs: parseInt(process.env.VIDNEST_SOFT_MS, 10) || 2000,
-  resolve: t => tryVidnest(t.tmdbId, t.type, t.season, t.episode),
+  resolve: t => tryVidnest(t),
   check,
   decryptV2,
 };

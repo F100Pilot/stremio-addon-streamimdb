@@ -1,14 +1,12 @@
 'use strict';
-const { web } = require('./net');
-const { UA } = require('./config');
+const { web, cdnHeaders } = require('./net');
 const { convertImdbToTmdb } = require('./tmdb');
 const { shortLang, toIso3 } = require('./langs');
 const sources = require('./providers');
-const { detectQuality } = require('./providers/quality');
+const { heightLabel, manifestHeight } = require('./providers/quality');
 const { fetchExternalSubtitles } = require('./subtitles_os');
 const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
-
 
 // Lê o master m3u8 de cada stream, uma só vez, e anota:
 //   - `audioLangs` — códigos ISO das faixas #EXT-X-MEDIA:TYPE=AUDIO
@@ -31,13 +29,12 @@ async function annotateStreams(streams, originalLanguage = null) {
       return;
     }
     try {
-      // Reutiliza o master que a fonte já descarregou (VixSrc), se houver.
+      // Reutiliza o master que a fonte já descarregou, se houver.
       let body = typeof s.masterBody === 'string' ? s.masterBody : null;
       delete s.masterBody;   // não fica na cache
       if (body === null) {
         const res = await web.get(s.url, {
-          headers: { 'User-Agent': UA, ...(s.referer ? { Referer: s.referer } : {}) },
-          timeout: 8000, responseType: 'text', maxRedirects: 5, validateStatus: () => true,
+          headers: cdnHeaders(s.referer), timeout: 8000, responseType: 'text', validateStatus: () => true,
         });
         body = typeof res.data === 'string' ? res.data : '';
       }
@@ -56,8 +53,8 @@ async function annotateStreams(streams, originalLanguage = null) {
       // Qualidade máxima, da mesma leitura do master. Fontes que já a trazem
       // (VixSrc calcula-a em masterInfo) ficam intactas.
       if (!s.quality || s.quality === 'Auto') {
-        const q = detectQuality(body);
-        if (q) s.quality = q;
+        const h = manifestHeight(body);
+        if (h) s.quality = heightLabel(h);
       }
       if (!langs.length && originalLanguage) {
         s.audioLangs = [originalLanguage];
