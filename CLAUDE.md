@@ -12,14 +12,16 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 
 ## Estrutura
 - `config.js` — lê o `.env` (que manda sobre o ambiente do PM2), porta, versão, User-Agent
-- `net.js` — cliente HTTP (`web`) para tudo o que vem de fora; **recusa IPs locais**
+- `net.js` — cliente HTTP (`web`) para tudo o que vem de fora; **recusa IPs locais**. Também
+  `cdnHeaders` (Referer/Origin) e `hedged` (2.º pedido em paralelo se o 1.º ficar pendurado)
 - `server.js` — rotas: addon, proxy (`/hls` `/sg` `/seg` `/dash` `/dseg` `/sub`), `/health`, `/plays`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
-- `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `archive.js`); `index.js` tem o contrato,
-  o registo e a procura em todas. Fonte nova = ficheiro novo + `register`.
+- `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
+  `archive.js`); `index.js` tem o contrato, o registo e a procura em todas. Partilhados:
+  `manifest.js` (ler o manifesto), `quality.js` (alturas), `gcm.js` (AES-GCM). Fonte nova = ficheiro novo + `register`.
   O `name` vai nos endereços já entregues: nunca mudar
-- `hls_rewrite.js` — reescrita dos manifestos HLS e DASH
+- `hls_rewrite.js` — reescrita dos manifestos HLS e DASH; `hls_parse.js` — leitura de playlists
 - `prefetch.js` — no play, adianta variante, áudio, chave e 1.os segmentos
 - `next_episode.js` — nos últimos 3 min de um episódio prepara o seguinte
   (`/health` → `seguinte`: preparados e usados)
@@ -48,7 +50,8 @@ e em que passo parou.
 - `/dseg` e `/sg` validam o caminho **depois** de normalizado.
 - Média nunca sai como `text/html` (a VixSrc disfarça os segmentos de `.html`).
 - O repositório é público: nada de chaves, domínios ou emails novos nos ficheiros.
-- `/health` e `/plays` são públicos: sem títulos nem IPs.
+- `/health` e `/plays` são públicos: sem títulos, IPs nem texto vindo de terceiros (esse
+  fica no log).
 
 ## Fontes
 Mostram-se **todas** as que resolverem: cada uma traz faixas diferentes. Título:
@@ -78,6 +81,18 @@ vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
 É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
 aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
 
+### VidRock e VidNest
+As duas respondem cifrado em AES-256-GCM (`gcm.js`), com uma chave que vem do bundle JS do
+site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se a nova no `.env`
+(`VIDROCK_KEY`, `VIDNEST_SECRET`; `VIDNEST_API` se mudarem de domínio). O `/health`
+(`vidrockDiag`, `vidnestDiag`) diz "desencriptação falhou" quando é isso.
+- **VidRock**: várias "lanes"; abrem-se todas e fica a de maior resolução.
+- **VidNest**: servidores `flixhq` → `allmovies` → `yflix`, até um abrir. Só HLS: um MP4 iria
+  directo para o leitor, com o IP de quem vê. A CDN dela deixa às vezes uma playlist
+  pendurada 10-17 s e responde logo ao pedido seguinte — é para isso que existe o `hedged`.
+- Têm espera máxima como o Vidlink (`VIDROCK_SOFT_MS`, `VIDNEST_SOFT_MS`): sem ela, uma
+  destas lenta segurava a lista inteira.
+
 ### Internet Archive
 API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong
 1933 "domínio público"): só entram filmes com mais de 95 anos e a colecção curada
@@ -87,7 +102,7 @@ sem proxy nem token. É `limited`: não conta para o estado do serviço nem para
 ### Já descartadas — não voltar a testar
 Turnstile/Cloudflare: streamimdb.me, primewire/primesrc, smashystream/anyembed,
 vidsrc.pm. Sem leitor (só anúncios): 2embed.cc/.skin, multiembed. Mortas: vaplayer,
-movie-web, vidsrc.in. O resolver por browser (Chromium) foi retirado em Dez/2026.
+movie-web, vidsrc.in, Videasy (Cloudflare 403). O resolver por browser (Chromium) foi retirado em Dez/2026.
 
 ## Proxy
 - Tudo passa por nós (IP residencial, e as CDNs exigem Referer que o Stremio não manda).
@@ -137,7 +152,8 @@ mais depressa do que são consumidos.
   escondido**; os lentos ficam no fim com "🐌 lenta" no título.
 - **Health check:** uma fonte cuja mediana (≥5 amostras, última hora) fique
   abaixo de 1.0 marca o serviço como *degradado* com alerta "Fonte lenta". Tem
-  histerese (entra < 1.0, sai ≥ 1.2) para não oscilar. O `/health` expõe as
+  histerese (entra < 1.0, sai ≥ 1.2) para não oscilar. O mesmo se metade ou mais das
+  medições falharem (sai abaixo de 30%): uma fonte pode dar manifesto e não dar vídeo. O `/health` expõe as
   fontes e os últimos 20 títulos medidos em `scraper.probe`.
 
 Não confundir com `diag_quality.js` (variantes anunciadas) nem `diag_entrega.js`
@@ -207,6 +223,9 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIXSRC_LANG` / `DASH_AUDIO_LANG` | `en` / `en` |
 | `VIDLINK_SOFT_MS` / `VIDLINK_TIMEOUT_MS` | `2000` / `30000` |
 | `VIDLINK_PROXY` / `VIDLINK_PLAYBACK_ENV` | ver `providers/vidlink.js` |
+| `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
+| `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `2000` |
+| `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |
 | `OPENSUBTITLES` / `_LANGS` / `_MAX` / `_TIMEOUT_MS` | ligado / `por,pob,eng` / `3` / `8000` |
