@@ -5,6 +5,7 @@ const { UA } = require('../config');
 const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
 const { readManifest } = require('./manifest');
+const { registo } = require('./passos');
 
 const VIDLINK_REF = 'https://vidlink.pro';
 
@@ -53,14 +54,9 @@ function vidlinkHlsUrl(m3u8Url, headers) {
   return `${VIDLINK_PROXY}/proxy${u.pathname}?${[u.search.slice(1), extra].filter(Boolean).join('&')}`;
 }
 
-// → /health: que resoluções dá, e em que passo ficou cada procura (sem títulos, nem
-// texto vindo de fora: só códigos).
-const vidStats = { alturas: {}, ultima: null, passos: {}, recentes: [] };
-function anota(passo, t0) {
-  vidStats.passos[passo] = (vidStats.passos[passo] || 0) + 1;
-  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, ms: Date.now() - t0 });
-  vidStats.recentes.length = Math.min(vidStats.recentes.length, 20);
-}
+// → /health: que resoluções dá, e em que passo ficou cada procura.
+const { stats: passos, anota } = registo();
+const vidStats = { alturas: {}, ultima: null, ...passos };
 
 // A resposta traz um vídeo principal e, às vezes, `alternates`. Lê-se o manifesto
 // de cada um: a resolução é a verdadeira (e não "Auto"), fica o melhor, e um que a

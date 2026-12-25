@@ -19,7 +19,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
   `archive.js`); `index.js` tem o contrato, o registo e a procura em todas. Partilhados:
-  `manifest.js` (ler o manifesto), `quality.js` (alturas), `gcm.js` (AES-GCM). Fonte nova = ficheiro novo + `register`.
+  `manifest.js` (ler o manifesto), `quality.js` (alturas), `gcm.js` (AES-GCM),
+  `passos.js` (onde parou cada procura, para o `/health`). Fonte nova = ficheiro novo + `register`.
   O `name` vai nos endereços já entregues: nunca mudar
 - `hls_rewrite.js` — reescrita dos manifestos HLS e DASH; `hls_parse.js` — leitura de playlists
 - `prefetch.js` — no play, adianta variante, áudio, chave e 1.os segmentos
@@ -99,6 +100,8 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
 - Têm espera máxima (`VIDROCK_SOFT_MS`, `VIDNEST_SOFT_MS`), senão uma lenta segurava a lista.
   Mas só aparecem **confirmadas** (`confirmed`), nunca como `⏳`: em 25/12/2026 isso encheu a
   lista de entradas sem vídeo, que davam 502.
+- `/health` (`vidrock`, `vidnest`): `passos` e `recentes`, como no Vidlink. Se uma falhar, a lista
+  guarda-se 20 s em vez de 5 min; se responder que não tem o título (404, sem lanes), 5 min.
 
 ### Internet Archive
 API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong

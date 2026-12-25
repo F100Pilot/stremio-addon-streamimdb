@@ -10,6 +10,7 @@ const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
 const { readManifest } = require('./manifest');
 const { openGcm } = require('./gcm');
+const { registo } = require('./passos');
 
 const API = process.env.VIDNEST_API || 'https://promox.vidnest.fun';
 const SITE = 'https://vidnest.fun';
@@ -19,6 +20,8 @@ const TIMEOUT = parseInt(process.env.VIDNEST_TIMEOUT_MS, 10) || 15000;
 const SERVERS = ['flixhq', 'allmovies', 'yflix'];   // da melhor qualidade para a pior
 const LANGS = ['English', 'Original Audio'];
 const DEFAULT_SECRET = 'K3p8vQ2mX9rL5wZ0fN7bG1sH4tJ6dC9_y8S3wM1nQ5pL2';
+
+const { stats, anota } = registo();
 
 // Uma resposta sem cifra passa tal como veio.
 function decryptV2(payload) {
@@ -52,6 +55,8 @@ async function fetchServer(server, t) {
   return { status: 200, stream: { url: s.url, kind: 'hls', quality: m.h ? heightLabel(m.h) : 'Auto', referer, subtitles, masterBody: m.body } };
 }
 
+// [stream]; [] se todos responderam que não têm o título; null se algum falhou.
+const NAO_TEM = [404, 'sem HLS'];
 async function tryVidnest(t, diag = {}) {
   for (const server of SERVERS) {
     const r = await fetchServer(server, t).catch(e => ({ status: e.code || e.name }));
@@ -61,12 +66,12 @@ async function tryVidnest(t, diag = {}) {
     return [r.stream];
   }
   console.log('[dc:vidnest] nenhum servidor serviu:', JSON.stringify(diag));
-  return null;
+  return Object.values(diag).every(x => NAO_TEM.includes(x)) ? [] : null;
 }
 
 async function check(tmdbId) {
   const servidores = {};
-  const ok = !!await tryVidnest({ tmdbId, type: 'movie' }, servidores);
+  const ok = !!(await tryVidnest({ tmdbId, type: 'movie' }, servidores))?.length;
   const diag = { at: new Date().toISOString(), ok, segredo: process.env.VIDNEST_SECRET ? '.env' : 'default', servidores };
   return { ok, message: ok ? 'VidNest OK' : `VidNest: ${Object.values(servidores).join(' / ')}`, diag };
 }
@@ -79,7 +84,13 @@ module.exports = {
   pauses429: [400, 800, 1500, 2500],   // a CDN recusa muitos segmentos seguidos
   softMs: parseInt(process.env.VIDNEST_SOFT_MS, 10) || 6000,
   confirmed: true,
-  resolve: t => tryVidnest(t),
+  async resolve(t) {
+    const t0 = Date.now(), diag = {};
+    const r = await tryVidnest(t, diag);
+    anota(Object.entries(diag).map(([s, x]) => (x === 200 ? `ok ${s}` : `${s} ${x}`)).join(' / '), t0);
+    return r;
+  },
   check,
+  stats: () => stats,
   decryptV2,
 };

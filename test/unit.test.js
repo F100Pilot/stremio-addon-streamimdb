@@ -182,7 +182,7 @@ test('VidRock: id em claro + API + legendas', async () => {
   const rTv = await vidrock.resolve({ tmdbId: 11, type: 'series', season: 1, episode: 2 });
   assert.ok(rTv && rTv.length);
   web.get = async () => ({ status: 404, data: null });
-  assert.equal(await vidrock.resolve({ tmdbId: 11, type: 'movie' }), null);
+  assert.ok(!(await vidrock.resolve({ tmdbId: 11, type: 'movie' }))?.length);
   web.get = antes;
 });
 
@@ -254,7 +254,7 @@ test('VidNest: decide pelo conteúdo, nunca entrega um MP4 directo, e não segur
   const vn = d.get('VidNest'), titulo = { tmdbId: 11, type: 'movie' };
   url = 'https://cdn.vidnest.test/filme.mp4/master.m3u8';
   const [s] = await vn.resolve(titulo); assert.equal(s.kind, 'hls'); assert.equal(s.quality, '4K');
-  url = 'https://cdn.vidnest.test/filme.mp4?t=1'; assert.equal(await vn.resolve(titulo), null);
+  url = 'https://cdn.vidnest.test/filme.mp4?t=1'; assert.deepEqual(await vn.resolve(titulo), []);
 
   url = 'https://cdn.vidnest.test/master.m3u8';
   const { get } = require('../addon');

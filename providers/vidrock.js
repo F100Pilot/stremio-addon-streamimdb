@@ -8,6 +8,7 @@ const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
 const { readManifest } = require('./manifest');
 const { openGcm } = require('./gcm');
+const { registo } = require('./passos');
 
 const BASE = 'https://vidrock.net';
 const REF = BASE + '/';
@@ -24,6 +25,7 @@ const HEADERS = {
 const TIMEOUT = parseInt(process.env.VIDROCK_TIMEOUT_MS, 10) || 15000;
 const DEFAULT_KEY = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
 
+const { stats, anota } = registo();
 const isUrl = u => /^https?:\/\//i.test(u || '');
 const decryptUrl = blob => openGcm(Buffer.from(process.env.VIDROCK_KEY || DEFAULT_KEY, 'hex'), blob);
 const pathOf = t => (t.type === 'series' ? `tv/${t.tmdbId}/${t.season}/${t.episode}` : `movie/${t.tmdbId}`);
@@ -37,50 +39,58 @@ async function fetchSubtitles(t) {
   } catch { return []; }
 }
 
-// Uma lane → { url, h, body? } se abrir, ou null.
+// Uma lane → { url, h, body? } se abrir, ou { status } se não.
 async function openLane(url) {
   if (new URL(url).hostname !== LIST_HOST) {
     const m = await readManifest(url, { 'User-Agent': UA, Referer: REF });
-    return m.ok && m.body.includes('#EXTM3U') ? { url, h: m.h, body: m.body } : null;
+    return m.ok && m.body.includes('#EXTM3U') ? { url, h: m.h, body: m.body } : { status: m.ok ? 'sem m3u8' : m.status };
   }
   const res = await web.get(url, { headers: HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
-  if (res.status !== 200 || !Array.isArray(res.data)) return null;
+  if (res.status !== 200 || !Array.isArray(res.data)) return { status: res.status };
   const best = res.data.filter(x => x && typeof x.url === 'string')
     .map(x => ({
       url: x.url.startsWith(PROXY_PREFIX) ? decodeURIComponent(x.url.slice(PROXY_PREFIX.length).replace(/^\//, '')) : x.url,
       h: parseInt(x.resolution, 10) || 0,
     }))
     .sort((a, b) => b.h - a.h)[0];
-  return best && isUrl(best.url) ? best : null;
+  return best && isUrl(best.url) ? best : { status: 'sem url' };
 }
 
+// [stream]; [] se respondeu que não tem o título; null se falhou (vale a pena repetir).
 async function tryVidrock(t, diag = {}) {
   try {
     const res = await web.get(`${BASE}/api/${pathOf(t)}`, { headers: HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
     diag.status = res.status;
+    diag.passo = `API ${res.status}`;
+    if (res.status === 404) return [];
     if (res.status !== 200 || !res.data || typeof res.data !== 'object') return null;
 
     const lanes = Object.values(res.data).map(l => l?.url).filter(u => u && typeof u === 'string');
     const urls = lanes.map(u => (isUrl(u) ? u : decryptUrl(u))).filter(isUrl);
     diag.lanes = lanes.length; diag.abertas = urls.length;
     if (!urls.length) {
-      diag.nota = lanes.length ? 'desencriptação falhou (a chave rodou?)' : 'sem URL nas lanes';
-      console.log(`[dc:vidrock] ${diag.nota}`);
-      return null;
+      diag.passo = lanes.length ? 'desencriptação falhou' : 'sem lanes';
+      console.log(`[dc:vidrock] ${diag.passo}${lanes.length ? ' (a chave rodou?)' : ''}`);
+      return lanes.length ? null : [];
     }
 
     const [lidas, subtitles] = await Promise.all([
-      Promise.all(urls.map(u => openLane(u).catch(() => null))),
+      Promise.all(urls.map(u => openLane(u).catch(e => ({ status: e.code || 'erro' })))),
       fetchSubtitles(t),
     ]);
-    const best = lidas.filter(Boolean).sort((a, b) => b.h - a.h)[0];
-    if (!best) { diag.nota = 'nenhuma lane acessível'; console.log(`[dc:vidrock] ${diag.nota}`); return null; }
+    const best = lidas.filter(l => l.url).sort((a, b) => b.h - a.h)[0];
+    if (!best) {
+      diag.passo = `lanes ${[...new Set(lidas.map(l => l.status))].sort().join('/')}`;
+      console.log(`[dc:vidrock] ${diag.passo}`);
+      return null;
+    }
+    diag.passo = 'ok';
 
     const quality = best.h ? heightLabel(best.h) : 'Auto';
     console.log(`[dc:vidrock] ✓ ${quality}`);
     return [{ url: best.url, kind: 'hls', quality, referer: REF, subtitles, masterBody: best.body }];
   } catch (e) {
-    diag.nota = e.code || e.message;
+    diag.passo = `API ${e.response?.status || e.code || 'erro'}`;
     console.log(`[dc:vidrock] erro: ${e.message}`);
     return null;
   }
@@ -88,8 +98,8 @@ async function tryVidrock(t, diag = {}) {
 
 async function check(tmdbId) {
   const diag = { at: new Date().toISOString(), chave: process.env.VIDROCK_KEY ? '.env' : 'default' };
-  diag.ok = !!await tryVidrock({ tmdbId, type: 'movie' }, diag);
-  return { ok: diag.ok, message: diag.ok ? 'VidRock OK' : `VidRock: ${diag.nota || `API ${diag.status}`}`, diag };
+  diag.ok = !!(await tryVidrock({ tmdbId, type: 'movie' }, diag))?.length;
+  return { ok: diag.ok, message: diag.ok ? 'VidRock OK' : `VidRock: ${diag.passo}`, diag };
 }
 
 module.exports = {
@@ -100,7 +110,13 @@ module.exports = {
   segmentType: 'video/MP2T',   // a CDN diz audio/ogg, video/webm, video/mp4… e é sempre TS
   softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 6000,
   confirmed: true,
-  resolve: t => tryVidrock(t),
+  async resolve(t) {
+    const t0 = Date.now(), diag = {};
+    const r = await tryVidrock(t, diag);
+    anota(diag.passo, t0);
+    return r;
+  },
   check,
+  stats: () => stats,
   decryptUrl,
 };

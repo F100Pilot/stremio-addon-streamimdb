@@ -7,7 +7,8 @@
 //   formats  — 'hls', 'dash' ou 'file' (MP4 que o leitor vai buscar directamente, sem
 //              o nosso proxy); o 1.º é o assumido enquanto não se sabe
 //   resolve({ imdbId, tmdbId, title, originalTitle, year, type, season, episode })
-//            → [{ url, quality, referer, subtitles, kind }] ou null
+//            → [{ url, quality, referer, subtitles, kind }] ou null. Numa `confirmed`, null é
+//              uma falha (repete-se daí a pouco) e [] é "não tem o título"
 //   check(tmdbId) → { ok, message, diag? }, para o health check
 // Opcionais:
 //   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
@@ -69,8 +70,8 @@ function search(id, source, tmdb, ttl) {
     const [imdbId, season, episode] = id.split(':');
     e = { until: Date.now() + ttl };
     e.p = resolve(get(source), { ...titleOf(tmdb), imdbId, type: season ? 'series' : 'movie', season, episode })
-      .then(r => (r && r[0]) || null)
-      .then(r => { if (!r) { e.failedAt = Date.now(); e.until = Math.min(e.until, e.failedAt + 60 * 1000); } return r; });
+      .then(r => { e.naoTem = !!r && !r.length; return (r && r[0]) || null; })
+      .then(r => { if (!r) { e.failedAt = Date.now(); e.until = Math.min(e.until, e.failedAt + (get(source).confirmed && !e.naoTem ? 15 : 60) * 1000); } return r; });
     searches.set(key, e);
   }
   return e.p;
@@ -108,7 +109,8 @@ async function fetchSources(imdbId, type, season, episode) {
   await Promise.all(lentas.map(({ p, done }) =>
     Promise.race([done, new Promise(r => { const t = setTimeout(r, p.softMs); if (t.unref) t.unref(); })])));
 
-  let partial = false;
+  // Uma `confirmed` que falhou também deixa a lista incompleta: guarda-se só 20 s.
+  let partial = usadas.some(p => p.confirmed && found.has(p.name) && !found.get(p.name).length && !searches.get(`${id}|${p.name}`)?.naoTem);
   const streams = usadas.flatMap(p => {
     if (found.has(p.name)) return found.get(p.name).map(s => ({ ...s, source: p.name }));
     partial = true;
