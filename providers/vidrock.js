@@ -26,10 +26,12 @@ const VIDROCK_HEADERS = {
 };
 const TIMEOUT = parseInt(process.env.VIDROCK_TIMEOUT_MS, 10) || 15000;
 
-// Chave AES-256-GCM: 32 bytes, em hex no .env.
+// Chave AES-256-GCM extraída do bundle JS do vidrock.net (pública, não é segredo).
+// VIDROCK_KEY no .env tem prioridade — para quando o site rodar a chave, basta
+// actualizar o .env sem esperar por um commit.
+const DEFAULT_KEY = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
 function getKey() {
-  const hex = process.env.VIDROCK_KEY;
-  if (!hex) return null;
+  const hex = process.env.VIDROCK_KEY || DEFAULT_KEY;
   const buf = Buffer.from(hex, 'hex');
   return buf.length === 32 ? buf : null;
 }
@@ -107,10 +109,10 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
       headers: VIDROCK_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
     });
 
-    const hasKey = !!getKey();
+    const keySource = process.env.VIDROCK_KEY ? '.env' : 'default';
     if (diag) {
       diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
-      diag.temChave = hasKey;
+      diag.chave = keySource;
       if (res.data && typeof res.data === 'object') {
         diag.api.keys = Object.keys(res.data).slice(0, 12);
         diag.api.lanes = Object.entries(res.data).slice(0, 8).map(([k, v]) => laneShape(v, k));
@@ -138,9 +140,9 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
     }
 
     if (!entries.length) {
-      const nota = cifradas > 0 && !hasKey
-        ? 'lanes cifradas, falta VIDROCK_KEY no .env'
-        : cifradas > 0 ? 'desencriptação falhou (chave errada?)' : 'sem URL nas lanes';
+      const nota = cifradas > 0
+        ? 'desencriptação falhou (chave rodou?)'
+        : 'sem URL nas lanes';
       if (diag) { diag.lanesComUrl = cifradas; diag.nota = nota; }
       console.log(`[dc:vidrock] sem streams: ${nota}`);
       return null;
