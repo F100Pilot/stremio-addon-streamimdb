@@ -81,7 +81,8 @@ A resolução lê-se do manifesto (o nome do ficheiro nem sempre a traz), compar
 vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
 (`vidlink.alturas`) mostra as que tem dado — em Dez/2026, quase sempre 480p.
 `vidlink.passos` e `.recentes` dizem onde ficou cada procura (enc-dec, API, manifesto).
-O enc-dec pendurado (3 s) leva um 2.º pedido. A API não: repetir um 504 ou uma resposta
+O enc-dec deixa pedidos pendurados: até 4, um a cada 1,5 s, 8 s no total (`vidlink.pedidos`: qual
+ganhou). Se falhar, usa-se o último código guardado do título (", código guardado" nos passos). A API não: repetir um 504 ou uma resposta
 sem vídeo não salvou nenhum título e só atrasou o erro (Dez/2026).
 É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
 aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.

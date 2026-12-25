@@ -56,7 +56,7 @@ function vidlinkHlsUrl(m3u8Url, headers) {
 
 // → /health: que resoluções dá, e em que passo ficou cada procura.
 const { stats: passos, anota } = registo();
-const vidStats = { alturas: {}, ultima: null, ...passos };
+const vidStats = { alturas: {}, ultima: null, pedidos: {}, ...passos };
 
 // A resposta traz um vídeo principal e, às vezes, `alternates`. Lê-se o manifesto
 // de cada um: a resolução é a verdadeira (e não "Auto"), fica o melhor, e um que a
@@ -91,17 +91,41 @@ async function bestVidlink(stream, diag) {
   return best ? { url: best.url, kind: best.kind, quality: best.h ? heightLabel(best.h) : 'Auto' } : null;
 }
 
+// O id vai codificado por um serviço externo, que deixa pedidos pendurados: insiste-se a
+// cada 1,5 s, até 4 vezes (`pedidos` no /health: qual ganhou). O código de cada título fica
+// guardado e só se usa se o serviço falhar; por isso, havendo um, espera-se menos.
+const codigos = new Map();   // tmdbId → código
+async function encodeId(tmdbId, diag) {
+  const guardado = codigos.get(String(tmdbId));
+  const fim = Date.now() + (guardado ? 3000 : 8000);
+  let n = 0, erro;
+  try {
+    const { enc, i } = await hedged(async signal => {
+      const i = ++n;
+      const enc = await web.get(`https://enc-dec.app/api/enc-vidlink?text=${encodeURIComponent(String(tmdbId))}`,
+        { timeout: Math.max(1, fim - Date.now()), validateStatus: s => s < 500, signal });
+      return { enc, i };
+    }, 1500, guardado ? 2 : 4);
+    const encoded = enc.data && enc.data.result;
+    if (encoded) {
+      vidStats.pedidos[i] = (vidStats.pedidos[i] || 0) + 1;
+      codigos.delete(String(tmdbId)); codigos.set(String(tmdbId), encoded);
+      if (codigos.size > 500) codigos.delete(codigos.keys().next().value);
+      return encoded;
+    }
+    diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`;
+  } catch (e) { erro = e; }
+  if (guardado) { diag.guardado = true; return guardado; }
+  if (erro) throw erro;
+  return null;
+}
+
 async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
   let onde = 'enc-dec';
   try {
     // Passo 1: encriptar o TMDB id
-    // (às vezes não responde: ao fim de 3 s faz-se outro pedido em paralelo)
-    const enc = await hedged(signal => web.get(
-      `https://enc-dec.app/api/enc-vidlink?text=${encodeURIComponent(String(tmdbId))}`,
-      { timeout: 15000, validateStatus: s => s < 500, signal },
-    ), 3000, 2);
-    const encoded = enc.data && enc.data.result;
-    if (!encoded) { diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`; console.log('[dc:vidlink] encriptação sem resultado'); return null; }
+    const encoded = await encodeId(tmdbId, diag);
+    if (!encoded) { console.log('[dc:vidlink] encriptação sem resultado'); return null; }
 
     // Passo 2: API de stream
     const apiUrl = type === 'series'
@@ -135,6 +159,8 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
     diag.passo = `${onde} ${e.response?.status || e.code || 'erro'}`;
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;
+  } finally {
+    if (diag.guardado) diag.passo += ', código guardado';
   }
 }
 
