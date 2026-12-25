@@ -56,9 +56,9 @@ function vidlinkHlsUrl(m3u8Url, headers) {
 // → /health: que resoluções dá, e em que passo ficou cada procura (sem títulos, nem
 // texto vindo de fora: só códigos).
 const vidStats = { alturas: {}, ultima: null, passos: {}, recentes: [] };
-function anota({ passo, tentativas = 1 }, t0) {
+function anota(passo, t0) {
   vidStats.passos[passo] = (vidStats.passos[passo] || 0) + 1;
-  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, tentativas, ms: Date.now() - t0 });
+  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, ms: Date.now() - t0 });
   vidStats.recentes.length = Math.min(vidStats.recentes.length, 20);
 }
 
@@ -119,16 +119,13 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
       ? `${VIDLINK_REF}/tv/${tmdbId}/${season}/${episode}`
       : `${VIDLINK_REF}/movie/${tmdbId}`;
     onde = 'API';
-    const ask = () => web.get(apiUrl, {
+    const res = await web.get(apiUrl, {
       headers: { 'User-Agent': UA, Referer: pageRef, 'x-playback-environment': process.env.VIDLINK_PLAYBACK_ENV || 'dash-hevc' },
       // A API do Vidlink chega a passar dos 15s. A lista não espera por ela
       // (ver VIDLINK_SOFT_MS): isto só limita o trabalho em segundo plano, cujo
       // resultado fica guardado para a próxima abertura do título.
       timeout: parseInt(process.env.VIDLINK_TIMEOUT_MS, 10) || 30000, validateStatus: s => s < 500,
     });
-    // Um 504 ou uma resposta sem vídeo são muitas vezes passageiros: insiste-se uma vez.
-    let res = await ask().catch(e => { if (e.response?.status !== 504) throw e; });
-    if (!res || (res.status === 200 && !res.data?.stream)) { diag.tentativas = 2; res = await ask(); }
     const stream = res.data && res.data.stream;
     if (!stream) diag.passo = `API ${res.status}${res.status === 200 ? ' sem stream' : ''}`;
     const best = stream ? await bestVidlink(stream, diag) : null;
@@ -161,7 +158,7 @@ module.exports = {
   async resolve(t) {
     const t0 = Date.now(), diag = {};
     const r = await tryVidlink(t.tmdbId, t.type, t.season, t.episode, diag);
-    anota(diag, t0);
+    anota(diag.passo, t0);
     return r;
   },
   check,

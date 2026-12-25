@@ -47,7 +47,7 @@ test('Vidlink: o /health diz em que passo falhou, sem títulos nem texto de fora
   assert.equal(vidlink.stats().recentes.length, 20, 'não cresce sem fim');
 });
 
-test('Vidlink: insiste uma vez no enc-dec pendurado, no 504 e na resposta sem vídeo', async () => {
+test('Vidlink: segundo pedido ao enc-dec pendurado; a API não se repete', async () => {
   const bom = { status: 200, data: { stream: { deliveryType: 'dash', playlist: 'https://c.h/i.mpd' } } };
   const e504 = () => { throw Object.assign(new Error('x'), { code: 'ERR_BAD_RESPONSE', response: { status: 504 } }); };
   const corre = async (encs, apis) => {
@@ -65,15 +65,11 @@ test('Vidlink: insiste uma vez no enc-dec pendurado, no 504 e na resposta sem v�
   const pendura = o => new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('largado'))));
 
   let r = await corre([enc], [() => bom]);
-  assert.deepEqual([r.ok, r.enc, r.api, r.tentativas], [true, 1, 1, 1], 'a correr bem, nem um pedido a mais');
+  assert.deepEqual([r.ok, r.enc, r.api], [true, 1, 1], 'a correr bem, nem um pedido a mais');
   r = await corre([pendura, enc], [() => bom]);
   assert.deepEqual([r.ok, r.enc], [true, 2]); assert.ok(r.ms < 4500, `${r.ms}ms`);
-  r = await corre([enc], [e504, () => bom]);
-  assert.deepEqual([r.ok, r.api, r.passo, r.tentativas], [true, 2, 'ok', 2]);
-  r = await corre([enc], [vazio, () => bom]);
-  assert.deepEqual([r.ok, r.api], [true, 2]);
-  r = await corre([enc], [e504, e504]);
-  assert.deepEqual([r.ok, r.api, r.passo], [false, 2, 'API 504'], 'só uma repetição');
-  r = await corre([enc], [() => ({ status: 404, data: '' })]);
-  assert.deepEqual([r.ok, r.api], [false, 1], 'uma recusa clara não se repete');
+  r = await corre([enc], [e504]);
+  assert.deepEqual([r.ok, r.api, r.passo], [false, 1, 'API 504']);
+  r = await corre([enc], [vazio]);
+  assert.deepEqual([r.ok, r.api, r.passo], [false, 1, 'API 200 sem stream']);
 });
