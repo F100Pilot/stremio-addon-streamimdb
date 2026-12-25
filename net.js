@@ -68,14 +68,15 @@ const web = axios.create({
 });
 
 // Há CDNs que deixam um pedido pendurado e respondem logo ao seguinte (VidNest: 10s e
-// erro, contra 1s). Sem resposta em `ms` faz-se outro em paralelo e vale o primeiro.
-async function hedged(ask, ms) {
+// erro, contra 1s). Enquanto não houver resposta faz-se outro em paralelo a cada `ms`,
+// até `tries`, e vale o primeiro que chegar.
+async function hedged(ask, ms, tries = 4) {
   const ctl = new AbortController();
-  let timer;
-  const second = new Promise((ok, no) => { timer = setTimeout(() => ask(ctl.signal).then(ok, no), ms); });
-  try { return await Promise.any([ask(ctl.signal), second]); }
+  const timers = [];
+  const later = i => new Promise((ok, no) => { timers.push(setTimeout(() => ask(ctl.signal).then(ok, no), i * ms)); });
+  try { return await Promise.any([ask(ctl.signal), ...Array.from({ length: tries - 1 }, (_, i) => later(i + 1))]); }
   catch (e) { throw e.errors?.[0] || e; }
-  finally { clearTimeout(timer); ctl.abort(); }
+  finally { timers.forEach(clearTimeout); ctl.abort(); }
 }
 
 // O que as CDNs exigem e o Stremio não manda.

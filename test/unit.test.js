@@ -23,8 +23,8 @@ test('o cliente HTTP não chega à rede local: IP, nome ou redireccionamento', a
 test('um pedido pendurado não segura o manifesto: o segundo ganha', async () => {
   let n = 0, abortados = 0;
   const pendura = signal => new Promise((_, no) => signal.addEventListener('abort', () => { abortados++; no(new Error('abortado')); }));
-  assert.equal(await hedged(s => (++n === 1 ? pendura(s) : Promise.resolve('ok')), 20), 'ok');
-  assert.equal(n, 2); assert.equal(abortados, 1, 'o pendurado é largado');
+  assert.equal(await hedged(s => (++n < 3 ? pendura(s) : Promise.resolve('ok')), 20), 'ok');
+  assert.equal(n, 3); assert.equal(abortados, 2, 'os pendurados são largados');
   n = 0; assert.equal(await hedged(async () => { n++; return 'ok'; }, 20), 'ok');
   await new Promise(r => setTimeout(r, 40)); assert.equal(n, 1, 'uma resposta rápida não gasta outro pedido');
   await assert.rejects(hedged(async () => { throw new Error('em baixo'); }, 5), /em baixo/);

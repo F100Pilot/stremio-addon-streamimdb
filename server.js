@@ -105,7 +105,7 @@ function readToken(req, res, field, token = req.params.token) {
   return state === 'ok' && data[field] ? data : refuse(res, state);
 }
 
-const HEDGE_MS = 2500;
+const HEDGE_MS = 1500;
 async function fetchText(url, referer, timeout, hedge = true) {
   const ask = signal => web.get(url, {
     headers: cdnHeaders(referer), timeout, responseType: 'text', transformResponse: x => x,

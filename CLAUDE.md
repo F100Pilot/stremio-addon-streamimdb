@@ -13,7 +13,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 ## Estrutura
 - `config.js` — lê o `.env` (que manda sobre o ambiente do PM2), porta, versão, User-Agent
 - `net.js` — cliente HTTP (`web`) para tudo o que vem de fora; **recusa IPs locais**. Também
-  `cdnHeaders` (Referer/Origin) e `hedged` (2.º pedido em paralelo se o 1.º ficar pendurado)
+  `cdnHeaders` (Referer/Origin) e `hedged` (repete em paralelo um pedido pendurado)
 - `server.js` — rotas: addon, proxy (`/hls` `/sg` `/seg` `/dash` `/dseg` `/sub`), `/health`, `/plays`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
