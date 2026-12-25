@@ -15,6 +15,7 @@
 //              do serviço nem para os alertas
 //   referer  — o da entrada `⏳` de uma fonte lenta
 //   segmentType — tipo verdadeiro dos segmentos, se a CDN os disfarçar (exige `referer`)
+//   pauses429 — esperas (ms) antes de repetir um segmento recusado com 429
 //   deadSubs — anuncia legendas já apagadas: confirmam-se antes de as mostrar
 //   stats()  — sai no /health com o nome da fonte em minúsculas
 const { convertImdbToTmdb } = require('../tmdb');

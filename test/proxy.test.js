@@ -15,7 +15,7 @@ const SEG = crypto.randomBytes(50000);
 const KEY = crypto.randomBytes(16);
 const SRT = '1\r\n00:00:01,000 --> 00:00:02,500\r\nAjudá-la não é fácil\r\n';
 let cdn, C, B, sign, falhas = 0;
-const pedidos = [], renovacoes = [];
+const pedidos = [], renovacoes = [], vezes = {};
 
 const livre = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const get = (url, headers = {}, method = 'GET') => fetch(url, { headers, method }).then(async r => ({ status: r.status, h: r.headers, buf: Buffer.from(await r.arrayBuffer()) }));
@@ -43,6 +43,11 @@ before(async () => {
     if (u.pathname === '/sub.gz') return ok('application/gzip', zlib.gzipSync(SRT));
     if (u.pathname === '/bomba.gz') return ok('application/gzip', zlib.gzipSync(Buffer.alloc(40 * 1024 * 1024)));
     if (u.pathname === '/sacdn/x.mpd') return ok('application/dash+xml', '<MPD><AdaptationSet contentType="video"><Representation id="0" height="1080"><SegmentTemplate media="/sacdn/c-$Number$.m4s?host=https%3A%2F%2Fcdn&amp;sc=A"/></Representation><Representation id="1" height="720"/></AdaptationSet><AdaptationSet contentType="audio" lang="und"><Representation id="2"/></AdaptationSet></MPD>');
+    if (u.pathname.startsWith('/cheio/')) {   // 429 nas primeiras `n` vezes
+      const n = vezes[u.pathname] = (vezes[u.pathname] || 0) + 1;
+      if (n <= +u.searchParams.get('n')) { res.writeHead(429, u.searchParams.has('ra') ? { 'Retry-After': u.searchParams.get('ra') } : {}); return res.end(); }
+      return ok('video/mp2t', SEG);
+    }
     if (u.pathname.startsWith('/disfarce/')) return ok(u.searchParams.get('t'), SEG);
     if (u.pathname.startsWith('/sacdn/')) return ok('video/mp4', SEG);
     res.writeHead(404); res.end('nada');
@@ -239,4 +244,19 @@ test('/plays e /health: segmentos numerados, códigos da CDN e uso, sem nada de 
   assert.ok(h.uso.leitores >= 1);
   assert.deepEqual(Object.keys(h.uso), ['leitores', 'procuras', 'titulos']);
   assert.doesNotMatch(JSON.stringify([h.uso, h.segmentos]), /tt\d|127\.0|203\.0/);
+});
+
+test('VidNest: um 429 espera e repete; as outras fontes não', async () => {
+  const pede = async (p, r) => { const t = Date.now(); const x = await get(`${B}/seg/${sign({ u: C + '/cheio/' + p, r })}.ts`); return { ...x, ms: Date.now() - t }; };
+  const nest = 'https://vidnest.fun/';
+  let r = await pede('a?n=2', nest);
+  assert.equal(r.status, 200); assert.deepEqual(r.buf, SEG); assert.equal(vezes['/cheio/a'], 3); assert.ok(r.ms >= 800, `${r.ms}ms`);
+  r = await pede('b?n=1&ra=2', nest);
+  assert.equal(r.status, 200); assert.ok(r.ms >= 1950, 'respeita o Retry-After');
+  r = await pede('c?n=1&ra=600', nest);
+  assert.equal(r.status, 502); assert.equal(vezes['/cheio/c'], 1, 'espera longa demais: desiste sem insistir');
+  r = await pede('d?n=1', 'https://vixsrc.to/');
+  assert.equal(r.status, 502); assert.equal(vezes['/cheio/d'], 1);
+  const v = JSON.parse(await text(B + '/health')).segmentos.VidNest;
+  assert.equal(v.recuperados, 2); assert.equal(v.retryAfter, 600);
 });

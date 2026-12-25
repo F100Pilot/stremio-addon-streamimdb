@@ -95,6 +95,7 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
 - **VidNest**: servidores `flixhq` → `allmovies` → `yflix`, até um abrir. Só HLS: um MP4 iria
   directo para o leitor, com o IP de quem vê. A CDN dela deixa às vezes uma playlist
   pendurada 10-17 s e responde logo ao pedido seguinte — é para isso que existe o `hedged`.
+  Também recusa segmentos com 429: espera-se (`pauses429`, ou o `Retry-After`) e repete-se.
 - Têm espera máxima como o Vidlink (`VIDROCK_SOFT_MS`, `VIDNEST_SOFT_MS`): sem ela, uma
   destas lenta segurava a lista inteira.
 

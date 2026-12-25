@@ -226,18 +226,23 @@ function mediaType(url, upstreamType, referer) {
 const segStats = {};
 const origem = ref => { try { return new URL(ref).origin; } catch { return ''; } };
 const fontePorRef = new Map(sources.all().filter(p => p.referer).map(p => [origem(p.referer), p.name]));
-function contaSegmento(referer, codigos, ok) {
+function contaSegmento(referer, codigos, ok, espera) {
   const s = segStats[fontePorRef.get(origem(referer)) || 'outra'] ||= { pedidos: 0, recuperados: 0, falhados: 0, codigos: {} };
+  if (espera) s.retryAfter = espera;
   s.pedidos++;
   for (const c of codigos) s.codigos[c] = (s.codigos[c] || 0) + 1;
   if (codigos.length) s[ok ? 'recuperados' : 'falhados']++;
 }
 
 // Reencaminha bytes de média, com Range, sem os guardar. Uma falha de rede ou um
-// 5xx antes do primeiro byte tenta-se mais uma vez.
+// 5xx antes do primeiro byte tenta-se mais uma vez. Um 429 (pedidos a mais) só se
+// repete nas fontes com `pauses429`, depois de esperar o que a CDN pedir.
+const MAX_ESPERA = 8000;
 async function proxyMedia(req, res, url, referer) {
   let up;
   const codigos = [];
+  const pausas = [...(sources.get(fontePorRef.get(origem(referer)))?.pauses429 || [])];
+  let retryAfter = 0;
   for (let tentativa = 1; ; tentativa++) {
     try {
       up = await web.request({
@@ -255,12 +260,23 @@ async function proxyMedia(req, res, url, referer) {
       codigos.push(status || e.code || 'rede');
       e.response?.data?.destroy?.();
       console.error(`[proxy/seg] tentativa ${tentativa} falhou (${status || e.code || 'rede'}): ${url.substring(0, 80)}`);
+      if (status === 429 && pausas.length) {
+        retryAfter = parseInt(e.response.headers['retry-after'], 10) || retryAfter;
+        // Um pouco ao acaso, para os pedidos em paralelo não voltarem todos juntos.
+        const ms = Math.max(pausas.shift(), retryAfter * 1000) + Math.random() * 200;
+        if (ms <= MAX_ESPERA) {
+          await new Promise(r => setTimeout(r, ms));
+          if (res.destroyed) return;   // o leitor desistiu entretanto
+          tentativa--;
+          continue;
+        }
+      }
       if (tentativa < 2 && (!status || status >= 500) && !res.destroyed) continue;
-      contaSegmento(referer, codigos, false);
+      contaSegmento(referer, codigos, false, retryAfter);
       return res.status(502).send('Proxy error');
     }
   }
-  contaSegmento(referer, codigos, true);
+  contaSegmento(referer, codigos, true, retryAfter);
   if (res.destroyed) return up.data.destroy();   // o leitor desistiu entretanto
 
   res.status(up.status);

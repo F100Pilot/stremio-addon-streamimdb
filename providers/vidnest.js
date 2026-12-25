@@ -76,6 +76,7 @@ module.exports = {
   types: ['movie', 'series'],
   formats: ['hls'],
   referer: REF,
+  pauses429: [400, 800, 1500, 2500],   // a CDN recusa muitos segmentos seguidos
   softMs: parseInt(process.env.VIDNEST_SOFT_MS, 10) || 2000,
   resolve: t => tryVidnest(t),
   check,
