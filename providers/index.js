@@ -38,7 +38,6 @@ function register(p) {
 // A ordem é a da lista.
 register(require('./vixsrc'));
 register(require('./vidlink'));
-register(require('./videasy'));
 register(require('./vidrock'));
 register(require('./vidnest'));
 register(require('./archive'));
