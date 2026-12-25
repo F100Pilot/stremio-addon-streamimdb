@@ -53,14 +53,20 @@ function vidlinkHlsUrl(m3u8Url, headers) {
   return `${VIDLINK_PROXY}/proxy${u.pathname}?${[u.search.slice(1), extra].filter(Boolean).join('&')}`;
 }
 
-const vidStats = { alturas: {}, ultima: null };   // → /health: que resoluções dá
+// → /health: que resoluções dá, e em que passo ficou cada procura (sem títulos, nem
+// texto vindo de fora: só códigos).
+const vidStats = { alturas: {}, ultima: null, passos: {}, recentes: [] };
+function anota(passo, t0) {
+  vidStats.passos[passo] = (vidStats.passos[passo] || 0) + 1;
+  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, ms: Date.now() - t0 });
+  vidStats.recentes.length = Math.min(vidStats.recentes.length, 20);
+}
 
 // A resposta traz um vídeo principal e, às vezes, `alternates`. Lê-se o manifesto
 // de cada um: a resolução é a verdadeira (e não "Auto"), fica o melhor, e um que a
 // CDN recuse não vai para a lista. O manifesto lido fica pronto para o play.
 // Os ficheiros .mp4 (`qualities`) não contam: a CDN recusa-os a toda a gente.
-async function bestVidlink(stream) {
-  if (!stream) return null;
+async function bestVidlink(stream, diag) {
   const todos = [
     { type: stream.deliveryType, playlist: stream.playlist, headers: stream.playlistHeaders, requiresProxy: stream.requiresProxy },
     ...Object.values(stream.alternates || {}),
@@ -77,16 +83,20 @@ async function bestVidlink(stream) {
   }));
   const bons = lidos.filter(c => c && c.url).sort((a, b) => b.h - a.h);
   vidStats.ultima = {
-    formato: stream.deliveryType, lidos: lidos.map(c => c && `${c.kind} ${c.status} ${c.h || ''}`.trim()),
-    ficheiros: Object.keys(stream.qualities || {}).join('/'),
+    formato: /^(dash|hls|file)$/.exec(stream.deliveryType)?.[0] || 'outro', lidos: lidos.map(c => c && `${c.kind} ${c.status} ${c.h || ''}`.trim()),
+    ficheiros: Object.keys(stream.qualities || {}).filter(q => /^\d{3,4}p?$/.test(q)).join('/'),
   };
   const best = bons[0];
+  const recusado = lidos.find(Boolean);
+  diag.passo = best ? (best.status === 200 ? 'ok' : 'ok, manifesto lento')
+    : recusado ? `manifesto ${recusado.status}` : 'sem playlist utilizável';
   const rotulo = !best ? 'nenhum' : best.h ? `${best.h}p` : 'desconhecida';
   vidStats.alturas[rotulo] = (vidStats.alturas[rotulo] || 0) + 1;
   return best ? { url: best.url, kind: best.kind, quality: best.h ? heightLabel(best.h) : 'Auto' } : null;
 }
 
-async function tryVidlink(tmdbId, type, season, episode) {
+async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
+  let onde = 'enc-dec';
   try {
     // Passo 1: encriptar o TMDB id
     const enc = await web.get(
@@ -94,7 +104,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
       { timeout: 15000, validateStatus: s => s < 500 },
     );
     const encoded = enc.data && enc.data.result;
-    if (!encoded) { console.log('[dc:vidlink] encriptação sem resultado'); return null; }
+    if (!encoded) { diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`; console.log('[dc:vidlink] encriptação sem resultado'); return null; }
 
     // Passo 2: API de stream
     const apiUrl = type === 'series'
@@ -107,6 +117,7 @@ async function tryVidlink(tmdbId, type, season, episode) {
     const pageRef = type === 'series'
       ? `${VIDLINK_REF}/tv/${tmdbId}/${season}/${episode}`
       : `${VIDLINK_REF}/movie/${tmdbId}`;
+    onde = 'API';
     const res = await web.get(apiUrl, {
       headers: { 'User-Agent': UA, Referer: pageRef, 'x-playback-environment': process.env.VIDLINK_PLAYBACK_ENV || 'dash-hevc' },
       // A API do Vidlink chega a passar dos 15s. A lista não espera por ela
@@ -115,7 +126,8 @@ async function tryVidlink(tmdbId, type, season, episode) {
       timeout: parseInt(process.env.VIDLINK_TIMEOUT_MS, 10) || 30000, validateStatus: s => s < 500,
     });
     const stream = res.data && res.data.stream;
-    const best = await bestVidlink(stream);
+    if (!stream) diag.passo = `API ${res.status}${res.status === 200 ? ' sem stream' : ''}`;
+    const best = stream ? await bestVidlink(stream, diag) : null;
     if (!best) {
       console.log('[dc:vidlink] sem vídeo que sirva — resposta:', JSON.stringify(res.data).slice(0, 160));
       return null;
@@ -123,14 +135,16 @@ async function tryVidlink(tmdbId, type, season, episode) {
     console.log(`[dc:vidlink] ✓ ${best.kind} ${best.quality}: ${best.url.substring(0, 70)}...`);
     return [{ ...best, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
   } catch (e) {
+    diag.passo = `${onde} ${e.response?.status || e.code || 'erro'}`;
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;
   }
 }
 
 async function check(tmdbId) {
-  const ok = !!(await tryVidlink(tmdbId, 'movie', null, null))?.length;
-  return { ok, message: ok ? 'Vidlink OK' : 'Vidlink: sem vídeo na resposta' };
+  const diag = {};
+  const ok = !!(await tryVidlink(tmdbId, 'movie', null, null, diag))?.length;
+  return { ok, message: ok ? 'Vidlink OK' : `Vidlink: ${diag.passo}` };
 }
 
 module.exports = {
@@ -140,7 +154,12 @@ module.exports = {
   referer: VIDLINK_REF + '/',
   softMs: parseInt(process.env.VIDLINK_SOFT_MS, 10) || 2000,
   deadSubs: true,
-  resolve: t => tryVidlink(t.tmdbId, t.type, t.season, t.episode),
+  async resolve(t) {
+    const t0 = Date.now(), diag = {};
+    const r = await tryVidlink(t.tmdbId, t.type, t.season, t.episode, diag);
+    anota(diag.passo, t0);
+    return r;
+  },
   check,
   stats: () => vidStats,
 };

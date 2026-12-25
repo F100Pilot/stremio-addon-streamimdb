@@ -78,6 +78,7 @@ pede-se pelo proxy do Vidlink (`vidlinkDashUrl()`, réplica da `v()` do leitor d
 A resolução lê-se do manifesto (o nome do ficheiro nem sempre a traz), comparando o
 vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
 (`vidlink.alturas`) mostra as que tem dado — em Dez/2026, quase sempre 480p.
+`vidlink.passos` e `.recentes` dizem onde ficou cada procura (enc-dec, API, manifesto).
 É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
 aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
 
