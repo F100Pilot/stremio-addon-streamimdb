@@ -57,10 +57,16 @@ async function fetchServer(server, type, tmdbId, season, episode, diag) {
     : `${server}/movie/${tmdbId}`;
   const url = `${VN_API}/${path}?_n=${makeNonce()}`;
 
-  const res = await web.get(url, {
-    headers: VN_HEADERS, timeout: TIMEOUT, responseType: 'text',
-    transformResponse: x => x, validateStatus: s => s < 500,
-  });
+  let res;
+  try {
+    res = await web.get(url, {
+      headers: VN_HEADERS, timeout: TIMEOUT, responseType: 'text',
+      transformResponse: x => x, validateStatus: () => true,
+    });
+  } catch (e) {
+    if (diag) diag[server] = { erro: e.code || e.message };
+    return null;
+  }
   const body = typeof res.data === 'string' ? res.data : '';
   if (diag) diag[server] = { status: res.status, len: body.length };
   if (res.status !== 200) return null;
