@@ -209,6 +209,8 @@ module.exports = {
   name: 'VidRock',
   types: ['movie', 'series'],
   formats: ['hls'],
+  referer: VIDROCK_REF,
+  softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 2000,
   resolve: t => tryVidrock(t.tmdbId, t.type, t.season, t.episode),
   check,
   decryptUrl,

@@ -11,7 +11,7 @@ const express = require('express');
 const compression = require('compression');
 const { getRouter } = require('stremio-addon-sdk');
 const addonInterface = require('./addon');
-const { web } = require('./net');
+const { web, hedged } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const tokens = require('./proxy_token');
@@ -111,11 +111,13 @@ function cdnHeaders(referer) {
   return { 'User-Agent': UA, Referer: referer, Origin: origin };
 }
 
-async function fetchText(url, referer, timeout) {
-  const r = await web.get(url, {
+const HEDGE_MS = 2500;
+async function fetchText(url, referer, timeout, hedge = true) {
+  const ask = signal => web.get(url, {
     headers: cdnHeaders(referer), timeout, responseType: 'text', transformResponse: x => x,
-    validateStatus: s => s < 500,
+    validateStatus: s => s < 500, signal,
   });
+  const r = await (hedge ? hedged(ask, HEDGE_MS) : ask());
   // URL final, depois de redirecções: as URIs relativas do manifesto (ex.: a chave
   // AES "/storage/enc.key") resolvem-se contra a CDN real.
   return { status: r.status, data: String(r.data), finalUrl: r.request?.res?.responseUrl || url };
@@ -147,12 +149,13 @@ const prefetchIO = {
 async function openMaster(req, res, timeout) {
   let { data: t, state } = tokens.read(req.params.token);
   const renovavel = !!(t?.i && t.f);
+  const hedge = !req.path.startsWith('/dash/');   // o proxy do Vidlink é lento por natureza
   const porResolver = renovavel && !t.u;
   if (!t || (!t.u && !renovavel) || (state !== 'ok' && !renovavel)) return refuse(res, state);
 
   let up = null;
   if (state === 'ok' && t.u) {   // sem `u`: entrada que foi para a lista por resolver
-    try { up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout); }
+    try { up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout, hedge); }
     catch (e) { if (!renovavel) throw e; }
   }
   if (up?.status !== 200 && renovavel) {
@@ -166,7 +169,7 @@ async function openMaster(req, res, timeout) {
         return null;
       }
       t = { ...t, u: s.url, r: s.referer };
-      up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout);
+      up = await prefetch.takeManifest(t.u) || await fetchText(t.u, t.r, timeout, hedge);
       if (up.status === 200) {
         res.locals.motivo = porResolver ? 'resolvido no play' : 'renovado';
         tokens.stats[porResolver ? 'resolvidosNoPlay' : 'renovados']++;

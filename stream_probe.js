@@ -24,7 +24,7 @@
 //
 // Tudo falha em silêncio: a medição é um extra e nunca pode impedir um stream
 // de ser devolvido.
-const { web } = require('./net');
+const { web, hedged } = require('./net');
 const { UA } = require('./config');
 
 const ENABLED     = process.env.STREAM_PROBE !== 'off';
@@ -33,6 +33,7 @@ const BUDGET_MS   = parseInt(process.env.STREAM_PROBE_BUDGET_MS, 10) || 4000;
 const MAX_BYTES   = parseInt(process.env.STREAM_PROBE_MAX_BYTES, 10) || 4 * 1024 * 1024;
 const PREFER_LANG = (process.env.STREAM_PREFER_LANG ?? 'en').trim().toLowerCase();
 
+const HEDGE_MS        = 1200;
 const FACTOR_OK       = 1.5;
 const FACTOR_MARGINAL = 1.0;
 
@@ -86,10 +87,11 @@ async function getText(url, referer, deadline) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return { status: 0, body: '', reason: 'sem tempo' };
   try {
-    const res = await web.get(url, {
-      headers: headersFor(referer), timeout: remaining, responseType: 'text',
-      maxRedirects: 5, validateStatus: () => true, transformResponse: x => x,
-    });
+    // Como o /hls: mede-se o que o leitor vai sentir.
+    const res = await hedged(signal => web.get(url, {
+      headers: headersFor(referer), timeout: Math.max(1, deadline - Date.now()), responseType: 'text',
+      maxRedirects: 5, validateStatus: () => true, transformResponse: x => x, signal,
+    }), HEDGE_MS);
     return { status: res.status, body: typeof res.data === 'string' ? res.data : '' };
   } catch (e) {
     return { status: 0, body: '', reason: e.code || e.message };
@@ -202,8 +204,9 @@ const WINDOW_MS = 60 * 60 * 1000;  // só conta o que é recente
 const MAX_SAMPLES = 20;
 const MIN_SAMPLES = 5;             // abaixo disto não se conclui nada
 const SLOW_ENTER = 1.0, SLOW_EXIT = 1.2; // histerese: evita oscilar à volta do limiar
+const FAIL_ENTER = 0.5, FAIL_EXIT = 0.3; // fracção de medições falhadas, idem
 
-const bySource = new Map();        // source → { samples: [{ts, factor, klass}], slow }
+const bySource = new Map();        // source → { samples: [{ts, factor, klass}], slow, failing }
 const recent = [];                 // últimos N títulos medidos
 
 function median(xs) {
@@ -213,19 +216,29 @@ function median(xs) {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
+// O que se mediu de uma fonte na última hora. As falhas não entram na mediana.
+function summary(st) {
+  const live = st.samples.filter(x => Date.now() - x.ts < WINDOW_MS);
+  const good = live.filter(x => x.klass !== 'erro');
+  return { ok: good.length, failed: live.length - good.length, med: median(good.map(x => x.factor)) };
+}
+
 function record(source, label, p) {
   const key = source || 'desconhecida';
-  const st = bySource.get(key) || { samples: [], slow: false, errors: 0 };
+  const st = bySource.get(key) || { samples: [], slow: false, failing: false };
   const ts = Date.now();
 
-  if (p.klass === 'erro') st.errors++;
-  else if (p.klass) st.samples.push({ ts, factor: p.factor, klass: p.klass });
-
+  if (p.klass) st.samples.push({ ts, factor: p.factor, klass: p.klass });
   st.samples = st.samples.filter(x => ts - x.ts < WINDOW_MS).slice(-MAX_SAMPLES);
-  if (st.samples.length >= MIN_SAMPLES) {
-    const med = median(st.samples.map(x => x.factor));
+  const { ok, failed, med } = summary(st);
+  if (ok >= MIN_SAMPLES) {
     if (!st.slow && med < SLOW_ENTER) st.slow = true;
     else if (st.slow && med >= SLOW_EXIT) st.slow = false;
+  }
+  if (ok + failed >= MIN_SAMPLES) {
+    const frac = failed / (ok + failed);
+    if (!st.failing && frac >= FAIL_ENTER) st.failing = true;
+    else if (st.failing && frac < FAIL_EXIT) st.failing = false;
   }
   bySource.set(key, st);
 
@@ -238,15 +251,14 @@ function record(source, label, p) {
 
 // Para o /health. Sem títulos: a página é pública e dizia o que cada um via.
 function probeStats() {
-  const now = Date.now();
   const sources = {};
   for (const [name, st] of bySource) {
-    const live = st.samples.filter(x => now - x.ts < WINDOW_MS);
-    const med = median(live.map(x => x.factor));
+    const { ok, failed, med } = summary(st);
     sources[name] = {
-      samples: live.length, errors: st.errors,
+      samples: ok, errors: failed,
       medianFactor: med == null ? null : +med.toFixed(2),
-      slow: st.slow && live.length >= MIN_SAMPLES,
+      slow: st.slow && ok >= MIN_SAMPLES,
+      failing: st.failing && ok + failed >= MIN_SAMPLES,
     };
   }
   return { enabled: ENABLED, segments: SEGMENTS, budgetMs: BUDGET_MS, sources, recent: recent.map(({ title, ...r }) => r).reverse() };
@@ -254,15 +266,8 @@ function probeStats() {
 
 // Fontes que o health check deve tratar como degradadas.
 function slowSources() {
-  const out = [];
-  const now = Date.now();
-  for (const [name, st] of bySource) {
-    const live = st.samples.filter(x => now - x.ts < WINDOW_MS);
-    if (st.slow && live.length >= MIN_SAMPLES) {
-      out.push({ source: name, medianFactor: +median(live.map(x => x.factor)).toFixed(2), samples: live.length });
-    }
-  }
-  return out;
+  return Object.entries(probeStats().sources).filter(([, x]) => x.slow || x.failing)
+    .map(([source, x]) => ({ source, ...x }));
 }
 
 // ── API pública ──────────────────────────────────────────────────────────────

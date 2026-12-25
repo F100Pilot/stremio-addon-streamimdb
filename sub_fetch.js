@@ -32,9 +32,9 @@ async function download(url, referer) {
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf, { maxOutputLength: MAX_TEXT });
   if (res.status === 200) { stats.ok++; return { status: 200, text: decode(buf) }; }
   const why = buf.toString('utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-  console.log(`[proxy/sub] upstream ${res.status} para ${url.substring(0, 90)}`);
+  console.log(`[proxy/sub] upstream ${res.status} para ${url.substring(0, 90)}: ${why}`);
   stats.falhas++;
-  stats.ultimaFalha = { at: new Date().toISOString(), status: res.status, why };
+  stats.ultimaFalha = { at: new Date().toISOString(), status: res.status };   // público: sem o texto de terceiros
   return { status: res.status, why };
 }
 

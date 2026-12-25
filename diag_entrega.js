@@ -16,6 +16,7 @@
 require('dotenv').config();
 const axios = require('axios');
 const { verify } = require('./proxy_token');
+const { segmentUrl } = require('./hls_rewrite');
 
 const [, , imdbId = 'tt0076759', type = 'movie', season = null, episode = null] = process.argv;
 
@@ -99,7 +100,7 @@ async function cronometrar(url, etiqueta) {
   const vLocal = PUBLIC ? variante.replace(PUBLIC, LOCAL) : variante;
   const vres = await axios.get(vLocal, { timeout: 20000, responseType: 'text', validateStatus: () => true });
   const seg = String(vres.data || '').split('\n').map(l => l.trim())
-    .find(l => l && !l.startsWith('#') && l.includes('/seg/'));
+    .find(l => l && !l.startsWith('#') && /\/s(e)?g\//.test(l));
   if (!seg) { console.log('✗ sem segmento na variante'); process.exit(1); }
 
   const segLocal = PUBLIC ? seg.replace(PUBLIC, LOCAL) : seg;
@@ -113,13 +114,15 @@ async function cronometrar(url, etiqueta) {
   // A CDN directamente, sem o nosso proxy pelo meio. O token é nosso, por isso
   // dá para o abrir e chegar ao URL verdadeiro.
   console.log('\nA CDN, sem o nosso proxy:');
-  const tok = seg.split('/seg/')[1]?.replace(/\.ts$/, '');
-  const dados = tok ? verify(tok) : null;
-  if (dados?.u) {
+  // /seg/{token}.ts leva o URL inteiro; /sg/{token da pasta}/{ficheiro}.ts leva a pasta.
+  const [rota, tok, nome] = new URL(seg).pathname.replace(/\.ts$/, '').split('/').slice(1);
+  const dados = verify(tok);
+  const cdnUrl = dados && (rota === 'sg' ? segmentUrl(dados, nome) : dados.u);
+  if (cdnUrl) {
     const t0 = Date.now();
     let bytes = 0;
     try {
-      const res = await axios.get(dados.u, {
+      const res = await axios.get(cdnUrl, {
         headers: { 'User-Agent': 'Mozilla/5.0', ...(dados.r ? { Referer: dados.r } : {}) },
         timeout: 60000, responseType: 'stream', maxRedirects: 5, validateStatus: () => true,
       });

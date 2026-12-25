@@ -94,10 +94,15 @@ async function fetchSources(imdbId, type, season, episode) {
 
   const lentas = usadas.filter(p => p.softMs).map(p => ({ p, done: run(p) }));
   await Promise.all(usadas.filter(p => !p.softMs).map(run));
-  const temRapida = usadas.some(p => !p.softMs && found.get(p.name).length);
-  await Promise.all(lentas.map(({ p, done }) => (temRapida
-    ? Promise.race([done, new Promise(r => { const t = setTimeout(r, p.softMs); if (t.unref) t.unref(); })])
-    : done)));   // sem uma rápida, as lentas são tudo o que há: espera-se por elas
+  // Sem uma rápida, espera-se pela primeira das lentas que traga o título.
+  if (!usadas.some(p => !p.softMs && found.get(p.name).length)) {
+    await Promise.race([
+      Promise.all(lentas.map(l => l.done)),
+      ...lentas.map(({ p, done }) => new Promise(r => { done.then(() => { if (found.get(p.name).length) r(); }); })),
+    ]);
+  }
+  await Promise.all(lentas.map(({ p, done }) =>
+    Promise.race([done, new Promise(r => { const t = setTimeout(r, p.softMs); if (t.unref) t.unref(); })])));
 
   let partial = false;
   const streams = usadas.flatMap(p => {

@@ -23,10 +23,10 @@ async function annotateStreams(streams, originalLanguage = null) {
   await Promise.all(streams.map(async s => {
     if (!s || s.audioLangs) return;
     s.audioLangs = [];
-    // Ficheiro MP4: não há manifesto para ler. DASH (Vidlink): o manifesto vem de um proxy lento (até 20s) e o áudio vem
+    // Ainda por resolver: não há nada para ler. Ficheiro MP4: não há manifesto para ler. DASH (Vidlink): o manifesto vem de um proxy lento (até 20s) e o áudio vem
     // com lang="und" — lê-lo só atrasava a lista sem dizer nada. Fica a
     // estimativa do TMDB, como nos outros streams sem língua legível.
-    if (s.kind === 'dash' || s.kind === 'file') {
+    if (s.pending || s.kind === 'dash' || s.kind === 'file') {
       if (originalLanguage) { s.audioLangs = [originalLanguage]; s.audioInferred = true; }
       return;
     }
@@ -103,7 +103,7 @@ async function addExternalSubtitles(streams, imdbId, type, season, episode) {
 // o stream sai sem medição e a medição termina em segundo plano: os objectos
 // são os mesmos que estão na cache, e os pedidos seguintes reordenam já com ela.
 // STREAM_PROBE_WAIT_MS=0 nunca espera (a 1.ª resposta sai sempre sem medição).
-const PROBE_WAIT_MS = Math.max(0, parseInt(process.env.STREAM_PROBE_WAIT_MS, 10) || 700);
+const PROBE_WAIT_MS = Math.max(0, parseInt(process.env.STREAM_PROBE_WAIT_MS || '700', 10) || 0);
 
 async function waitProbes(probes) {
   if (!probes.length) return;

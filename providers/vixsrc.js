@@ -125,7 +125,7 @@ function vixMasterUrl(page, form, lang) {
 async function openVixMaster(page, embedUrl, lang) {
   const insistir = Date.now() - vixAllFailedAt > VIX_RETRY_ALL_MS;
   const ordem = [vixForm, ...VIX_FORMS.keys()].filter((v, i, a) => a.indexOf(v) === i);
-  const tentativas = [];
+  const tentativas = [], corpos = [];   // os corpos vão só para o log: o /health é público
   const vistos = new Set();
   for (const i of insistir ? ordem : ordem.slice(0, 1)) {
     const form = VIX_FORMS[i];
@@ -134,7 +134,8 @@ async function openVixMaster(page, embedUrl, lang) {
     if (vistos.has(masterUrl + referer)) continue;
     vistos.add(masterUrl + referer);
     const info = await masterInfo(masterUrl, referer);
-    tentativas.push({ forma: form.nome, status: info.status, ...(info.ok ? {} : { corpo: info.why, server: info.server }) });
+    tentativas.push({ forma: form.nome, status: info.status, ...(info.ok ? {} : { server: info.server }) });
+    if (!info.ok) corpos.push(info.why);
     if (info.ok) {
       vixForm = i; vixAllFailedAt = 0;
       vixDiag = { ok: true, at: new Date().toISOString(), qualidade: info.quality, fhd: page.fhd, params: Object.keys(page.params), tentativas };
@@ -148,7 +149,7 @@ async function openVixMaster(page, embedUrl, lang) {
       params: Object.entries(page.params).map(([k, v]) => (v ? k : `${k}(vazio)`)),
       noUrl: [...new URL(page.playlist).searchParams.keys()], tentativas,
     };
-    console.log('[dc:vixsrc] ✗ nenhuma forma do master funcionou:', JSON.stringify(tentativas));
+    console.log('[dc:vixsrc] ✗ nenhuma forma do master funcionou:', JSON.stringify(tentativas), corpos);
   }
   return null;
 }

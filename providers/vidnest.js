@@ -106,31 +106,32 @@ async function tryVidnest(tmdbId, type, season, episode, diag) {
       const result = await fetchServer(server, type, tmdbId, season, episode, diag);
       if (!result) continue;
 
-      let quality = 'Auto';
-      if (/\.m3u8/i.test(result.url) || !(/\.mp4/i.test(result.url))) {
-        try {
-          const m = await web.get(result.url, {
-            headers: { 'User-Agent': UA, Referer: result.referer },
-            timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
-          });
-          const body = String(m.data || '');
-          if (m.status === 200 && body.includes('#EXTM3U')) {
-            const q = detectQuality(body);
-            if (q) quality = q;
-            prefetch.putManifest(result.url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
-          } else {
-            if (diag) diag[server].master = { status: m.status, hls: false };
-            continue;
-          }
-        } catch { continue; }
+      // Só HLS: um MP4 iria directo para o leitor, com o IP de quem vê e sem o Referer
+      // que a CDN pede. Decide o conteúdo, não o nome ("filme.mp4/master.m3u8" é HLS).
+      if (/\.mp4$/i.test(new URL(result.url).pathname)) continue;
+      let quality;
+      try {
+        const m = await web.get(result.url, {
+          headers: { 'User-Agent': UA, Referer: result.referer },
+          timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
+        });
+        const body = String(m.data || '');
+        if (m.status !== 200 || !body.includes('#EXTM3U')) {
+          if (diag) diag[server].master = { status: m.status, hls: false };
+          continue;
+        }
+        quality = detectQuality(body) || 'Auto';
+        prefetch.putManifest(result.url, body, m.request?.res?.responseUrl, 5 * 60 * 1000);
+      } catch (e) {
+        if (diag) diag[server].master = { erro: e.code || e.message };
+        continue;
       }
 
-      const kind = /\.mp4/i.test(result.url) ? 'file' : 'hls';
       if (diag) diag.ok = true;
-      console.log(`[dc:vidnest] ✓ ${kind} ${quality} (${server})`);
+      console.log(`[dc:vidnest] ✓ hls ${quality} (${server})`);
       return [{
         url: result.url,
-        kind,
+        kind: 'hls',
         quality,
         referer: result.referer,
         subtitles: (result.subtitles || []).map(s => ({ ...s, referer: result.referer })),
@@ -155,7 +156,9 @@ async function check(tmdbId) {
 module.exports = {
   name: 'VidNest',
   types: ['movie', 'series'],
-  formats: ['hls', 'file'],
+  formats: ['hls'],
+  referer: VN_REF + '/',
+  softMs: parseInt(process.env.VIDNEST_SOFT_MS, 10) || 2000,
   resolve: t => tryVidnest(t.tmdbId, t.type, t.season, t.episode),
   check,
   decryptV2,

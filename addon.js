@@ -3,6 +3,7 @@ const { addonBuilder } = require('stremio-addon-sdk');
 const { fetchVideoSource } = require('./scraper');
 const { sign } = require('./proxy_token');
 const { toIso3 } = require('./langs');
+const { labelHeight } = require('./providers/quality');
 const { SERVER_BASE, VERSION } = require('./config');
 
 const manifest = {
@@ -23,8 +24,7 @@ const builder = new addonBuilder(manifest);
 // as variantes acima de MAX_STREAM_HEIGHT (ver hls_rewrite.js).
 function capQuality(q) {
   const max = parseInt(process.env.MAX_STREAM_HEIGHT ?? '0', 10) || 0;
-  const h = parseInt(q, 10);
-  return max && h > max ? `${max}p` : q;
+  return max && labelHeight(q) > max ? `${max}p` : q;
 }
 
 // O endereço leva o título (`i`) e a fonte (`f`): o Stremio guarda as listas e
@@ -65,8 +65,7 @@ builder.defineStreamHandler(async (args) => {
       // variantes ≤720, que arrancam muito mais depressa nestas CDNs).
       const ALT_H = parseInt(process.env.STREAM_ALT_HEIGHT ?? '720', 10) || 0;
       const expanded = result.streams.flatMap(s => {
-        const h = parseInt(s.quality, 10);
-        const capavel = ALT_H && h > ALT_H && s.kind !== 'file';   // um ficheiro não tem variantes
+        const capavel = ALT_H && labelHeight(s.quality) > ALT_H && s.kind !== 'file';   // um ficheiro não tem variantes
         return capavel ? [s, { ...s, quality: `${ALT_H}p`, maxH: ALT_H, alt: true }] : [s];
       });
       const streams = expanded.map(s => {

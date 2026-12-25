@@ -75,12 +75,13 @@ async function testAPI() {
   // parar. Só conta com amostras suficientes e recentes (ver MIN_SAMPLES).
   const lentas = slowSources();
   const lentasTxt = lentas
-    .map(x => `${x.source} a ${x.medianFactor}x tempo real (mediana de ${x.samples} títulos)`)
+    .map(x => (x.failing ? `${x.source} falhou ${x.errors} de ${x.samples + x.errors} medições`
+      : `${x.source} a ${x.medianFactor}x tempo real (mediana de ${x.samples} títulos)`))
     .join(', ');
 
   lastDetail = {
     ...Object.fromEntries(testes.map(t => [t.name.toLowerCase(), t.message])),
-    medido: lentas.length ? `lentas: ${lentasTxt}` : 'sem fontes lentas',
+    medido: lentas.length ? `com problemas: ${lentasTxt}` : 'sem fontes lentas',
   };
 
   const contam = testes.filter(t => !t.limited);
@@ -98,8 +99,8 @@ async function testAPI() {
     return {
       ok: true, degraded: true, slow: true,
       message: r.degraded
-        ? `${r.message} | lenta: ${lentasTxt}`
-        : `as fontes respondem mas entregam devagar — ${lentasTxt}`,
+        ? `${r.message} | a entregar mal: ${lentasTxt}`
+        : `as fontes respondem mas entregam mal — ${lentasTxt}`,
     };
   }
   return r;

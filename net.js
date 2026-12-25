@@ -18,7 +18,11 @@ for (const [ip, bits] of [
   ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16],
   ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) blocked.addSubnet(ip, bits, 'ipv4');
-for (const [ip, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]]) {
+// `::/96`, NAT64, Teredo e 6to4 levam um IPv4 lá dentro, que podia ser local.
+for (const [ip, bits] of [
+  ['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2001::', 32], ['2002::', 16],
+  ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+]) {
   blocked.addSubnet(ip, bits, 'ipv6');
 }
 
@@ -62,4 +66,15 @@ const web = axios.create({
   maxContentLength: 16 * 1024 * 1024,   // não se aplica a respostas em stream
 });
 
-module.exports = { web, isPrivate };
+// Há CDNs que deixam um pedido pendurado e respondem logo ao seguinte (VidNest: 10s e
+// erro, contra 1s). Sem resposta em `ms` faz-se outro em paralelo e vale o primeiro.
+async function hedged(ask, ms) {
+  const ctl = new AbortController();
+  let timer;
+  const second = new Promise((ok, no) => { timer = setTimeout(() => ask(ctl.signal).then(ok, no), ms); });
+  try { return await Promise.any([ask(ctl.signal), second]); }
+  catch (e) { throw e.errors?.[0] || e; }
+  finally { clearTimeout(timer); ctl.abort(); }
+}
+
+module.exports = { web, isPrivate, hedged };

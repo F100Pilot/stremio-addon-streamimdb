@@ -2,12 +2,12 @@
 process.env.STREAM_PROBE = 'off';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { web, isPrivate } = require('../net');
+const { web, isPrivate, hedged } = require('../net');
 const http = require('http');
 
 test('IPs locais recusados, públicos aceites', () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.149', '172.20.0.1', '100.100.100.100', '169.254.169.254', '0.0.0.0', '::1', '::', 'fd7a:115c:a1e0::53', 'fe80::1', '::ffff:192.168.1.1']) assert.ok(isPrivate(ip), ip);
-  for (const ip of ['1.1.1.1', '100.63.0.1', '172.32.0.1', '2606:4700:4700::1111']) assert.ok(!isPrivate(ip), ip);
+  for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.0.149', '172.20.0.1', '100.100.100.100', '169.254.169.254', '0.0.0.0', '::1', '::', 'fd7a:115c:a1e0::53', 'fe80::1', '::ffff:192.168.1.1', '::127.0.0.1', '2002:c0a8:1::1', '64:ff9b:1::7f00:1', '2001::1', 'fec0::1']) assert.ok(isPrivate(ip), ip);
+  for (const ip of ['1.1.1.1', '100.63.0.1', '172.32.0.1', '2606:4700:4700::1111', '2001:4860:4860::8888', '::ffff:1.1.1.1']) assert.ok(!isPrivate(ip), ip);
 });
 
 test('o cliente HTTP não chega à rede local: IP, nome ou redireccionamento', async () => {
@@ -18,6 +18,16 @@ test('o cliente HTTP não chega à rede local: IP, nome ou redireccionamento', a
     await assert.rejects(web.get(u, { timeout: 3000 }), /endereço local recusado/, u);
   }
   s.close();
+});
+
+test('um pedido pendurado não segura o manifesto: o segundo ganha', async () => {
+  let n = 0, abortados = 0;
+  const pendura = signal => new Promise((_, no) => signal.addEventListener('abort', () => { abortados++; no(new Error('abortado')); }));
+  assert.equal(await hedged(s => (++n === 1 ? pendura(s) : Promise.resolve('ok')), 20), 'ok');
+  assert.equal(n, 2); assert.equal(abortados, 1, 'o pendurado é largado');
+  n = 0; assert.equal(await hedged(async () => { n++; return 'ok'; }, 20), 'ok');
+  await new Promise(r => setTimeout(r, 40)); assert.equal(n, 1, 'uma resposta rápida não gasta outro pedido');
+  await assert.rejects(hedged(async () => { throw new Error('em baixo'); }, 5), /em baixo/);
 });
 
 test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async () => {
@@ -41,10 +51,6 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
     if (url.includes('promox.vidnest.fun/')) return { status: 200, data: JSON.stringify({ url: 'https://cdn.vidnest.test/master.m3u8', subtitles: [{ url: 'https://cdn.vidnest.test/en.vtt', language: 'English' }] }) };
     if (url.includes('cdn.vidnest.test/master')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' };
     throw new Error('inesperado: ' + url);
-  };
-  web.post = async (url, body) => {
-    if (url.includes('enc-dec.app/api/dec-videasy')) return { status: 200, data: { status: 200, result: JSON.stringify({ url: 'https://cdn.videasy.test/master.m3u8', subtitles: [] }) } };
-    throw new Error('post inesperado: ' + url);
   };
   const d = require('../providers');
   const vix = async () => (await d.fetchSources('tt1', 'movie')).find(s => s.source === 'VixSrc');
@@ -233,6 +239,40 @@ test('VidNest: API v2 com AES-GCM + fallback plain', async () => {
   web.get = async () => ({ status: 500, data: '' });
   assert.equal(await vidnest.resolve({ tmdbId: 11, type: 'movie' }), null);
   web.get = antes;
+});
+
+test('VidNest: decide pelo conteúdo, nunca entrega um MP4 directo, e não segura a lista', async () => {
+  const d = require('../providers'), antes = web.get;
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=3840x2160\nv\n';
+  let url, demora = 0;
+  web.get = async (u, o) => {
+    if (u.includes('promox.vidnest.fun/flixhq/')) { await new Promise(r => setTimeout(r, demora)); return { status: 200, data: JSON.stringify({ url }) }; }
+    if (u.includes('promox.vidnest.fun/')) return { status: 404, data: '' };
+    if (u.includes('cdn.vidnest.test/')) return { status: 200, data: master };
+    return antes(u, o);
+  };
+  const vn = d.get('VidNest'), titulo = { tmdbId: 11, type: 'movie' };
+  url = 'https://cdn.vidnest.test/filme.mp4/master.m3u8';
+  const [s] = await vn.resolve(titulo); assert.equal(s.kind, 'hls'); assert.equal(s.quality, '4K');
+  url = 'https://cdn.vidnest.test/filme.mp4?t=1'; assert.equal(await vn.resolve(titulo), null);
+
+  url = 'https://cdn.vidnest.test/master.m3u8';
+  const { get } = require('../addon');
+  const titulos = async id => (await get('stream', 'movie', id)).streams.map(x => x.title).filter(x => /VidNest/.test(x));
+  assert.deepEqual((await titulos('tt50')).map(x => x.split(' · ')[0]).sort(), ['4K', '720p'], 'o 4K também tem entrada 720p');
+  process.env.MAX_STREAM_HEIGHT = '1080';
+  try { assert.match((await titulos('tt50')).join(), /1080p/); } finally { delete process.env.MAX_STREAM_HEIGHT; }
+
+  demora = 4000; const t0 = Date.now();
+  const lista = await titulos('tt51');
+  assert.ok(Date.now() - t0 < 3500, 'a lista não espera pela fonte lenta');
+  assert.match(lista[0], /⏳ · VidNest · 🔊 EN\*/);
+
+  // Sem nenhuma rápida, basta a primeira lenta que traga o título.
+  const vix = d.get('VixSrc'), r = vix.resolve; vix.resolve = async () => null;
+  const t1 = Date.now(); assert.ok((await d.fetchSources('tt52', 'movie')).some(x => x.source === 'Vidlink' && x.url));
+  assert.ok(Date.now() - t1 < 3500);
+  vix.resolve = r; web.get = antes;
 });
 
 test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', async () => {

@@ -9,4 +9,7 @@ function detectQuality(m3u8) {
   return h ? heightLabel(h) : null;
 }
 
-module.exports = { heightLabel, detectQuality };
+// O inverso, para comparar alturas: "4K" → 2160, "720p" → 720, "Auto" → 0.
+const labelHeight = q => RES_THRESHOLDS.find(([, l]) => l === q)?.[0] || parseInt(q, 10) || 0;
+
+module.exports = { heightLabel, labelHeight, detectQuality };
