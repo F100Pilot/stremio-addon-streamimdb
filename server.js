@@ -67,6 +67,8 @@ app.get('/health', (req, res) => {
     prefetch: prefetch.prefetchStats(),
     chaveTmdb: TMDB_KEY_ORIGIN,
     enderecos: tokens.stats,
+    segmentos: segStats,
+    uso: plays.usage(),
     ...sources.stats(),
     seguinte: nextEp.nextStats(),
     memory: { heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal), rssMB: mb(mem.rss) },
@@ -171,6 +173,7 @@ async function openMaster(req, res, timeout) {
     }
   }
   if (up?.status === 200) {
+    if (t.f && sources.get(t.f) && origem(t.r) && fontePorRef.size < 200) fontePorRef.set(origem(t.r), t.f);
     if (!t.s) nextEp.onPlay(t.i);
     return { t, up };
   }
@@ -218,10 +221,23 @@ function mediaType(url, upstreamType, referer) {
   return /^(video|audio)\//i.test(upstreamType || '') ? upstreamType : 'video/MP2T';
 }
 
+// O que a CDN de cada fonte responde aos segmentos (→ /health): só contagens e códigos.
+// A fonte sabe-se pelo Referer, aprendido quando se abre um master.
+const segStats = {};
+const origem = ref => { try { return new URL(ref).origin; } catch { return ''; } };
+const fontePorRef = new Map(sources.all().filter(p => p.referer).map(p => [origem(p.referer), p.name]));
+function contaSegmento(referer, codigos, ok) {
+  const s = segStats[fontePorRef.get(origem(referer)) || 'outra'] ||= { pedidos: 0, recuperados: 0, falhados: 0, codigos: {} };
+  s.pedidos++;
+  for (const c of codigos) s.codigos[c] = (s.codigos[c] || 0) + 1;
+  if (codigos.length) s[ok ? 'recuperados' : 'falhados']++;
+}
+
 // Reencaminha bytes de média, com Range, sem os guardar. Uma falha de rede ou um
 // 5xx antes do primeiro byte tenta-se mais uma vez.
 async function proxyMedia(req, res, url, referer) {
   let up;
+  const codigos = [];
   for (let tentativa = 1; ; tentativa++) {
     try {
       up = await web.request({
@@ -236,12 +252,15 @@ async function proxyMedia(req, res, url, referer) {
       break;
     } catch (e) {
       const status = e.response?.status;
+      codigos.push(status || e.code || 'rede');
       e.response?.data?.destroy?.();
       console.error(`[proxy/seg] tentativa ${tentativa} falhou (${status || e.code || 'rede'}): ${url.substring(0, 80)}`);
       if (tentativa < 2 && (!status || status >= 500) && !res.destroyed) continue;
+      contaSegmento(referer, codigos, false);
       return res.status(502).send('Proxy error');
     }
   }
+  contaSegmento(referer, codigos, true);
   if (res.destroyed) return up.data.destroy();   // o leitor desistiu entretanto
 
   res.status(up.status);

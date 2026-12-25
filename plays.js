@@ -17,35 +17,60 @@ function who(req) {
   return crypto.createHash('sha256').update(salt).update(ip).digest('hex').slice(0, 6);
 }
 
+// Uso na última hora, só em números: leitores (IPs diferentes) e listas pedidas.
+const HORA = 60 * 60 * 1000;
+const leitores = new Map(), titulos = new Map(), procuras = [];
+function limpa(agora) {
+  for (const m of [leitores, titulos]) for (const [k, t] of m) if (agora - t > HORA || m.size > 5000) m.delete(k);
+  while (procuras.length && (agora - procuras[0] > HORA || procuras.length > 20000)) procuras.shift();
+}
+function usage() {
+  limpa(Date.now());
+  return { leitores: leitores.size, procuras: procuras.length, titulos: titulos.size };
+}
+
 function middleware(req, res, next) {
+  const lista = req.path.startsWith('/stream/');
+  if (lista) {
+    const t = Date.now();
+    limpa(t); leitores.set(who(req), t); titulos.set(req.path.slice(0, 60), t); procuras.push(t);
+    return next();
+  }
   const rota = req.path.match(/^\/(hls|sg|seg|sub|dash|dseg)\//)?.[1];
   if (!rota) return next();
   const agora = Date.now();
   const quem = who(req);
+  leitores.set(quem, agora);
   const ua = String(req.headers['user-agent'] || '(sem)').slice(0, 140);
   let play = plays.find(p => p.quem === quem && agora - p.ultimo < GAP_MS);
 
   // Um master (token sem `s`, a marca das sub-playlists) abre um arranque novo.
   let master = rota === 'dash';
-  let detalhe = '';
+  let detalhe = '', ficheiro = '';   // `ficheiro` é da fonte: nunca sai daqui, só serve para numerar
   if (rota !== 'dseg') {
     try {
       const t = JSON.parse(Buffer.from(req.path.split('/')[2].split('.')[0], 'base64url').toString());
       if (rota === 'hls') {
         master = !t.s && !t.b;
-        detalhe = t.s ? (new URL(t.u).searchParams.get('type') || 'variante') + ' ' + (new URL(t.u).searchParams.get('rendition') || '') : 'MASTER';
-      } else if (rota === 'sg') detalhe = `${t.d.split('/').slice(-3, -1).join('/')}/${req.path.split('/')[3]}`;
-      else if (rota === 'seg') detalhe = /enc\.key/.test(t.u) ? 'chave' : (new URL(t.u).pathname.split('/').slice(-3).join('/'));
+        const q = new URL(t.u || 'x:').searchParams;
+        detalhe = !t.s ? 'MASTER' : `${/^(video|audio|subtitle)$/.exec(q.get('type'))?.[0] || 'variante'} ${/^(\d{3,4}p|[a-z]{2,3})$/.exec(q.get('rendition'))?.[0] || ''}`;
+      } else if (rota === 'sg') ficheiro = t.d + req.path.split('/')[3];
+      else if (rota === 'seg' && /\.key(\?|$)/.test(t.u)) detalhe = 'chave';
+      else if (rota === 'seg') ficheiro = t.u;
     } catch { /* fica sem detalhe */ }
   }
   if (!play || (master && play.passos.length > 1)) {
-    play = { quem, inicio: agora, ultimo: agora, at: new Date(agora).toISOString().slice(11, 19), passos: [], mais: 0 };
+    play = { quem, inicio: agora, ultimo: agora, at: new Date(agora).toISOString().slice(11, 19), passos: [], mais: 0, vistos: [] };
     plays.unshift(play);
     if (plays.length > MAX_PLAYS) plays.pop();
   }
   play.ultimo = agora;
   if (play.passos.length >= MAX_STEPS) { play.mais++; return next(); }
 
+  if (ficheiro) {
+    if (!play.vistos.includes(ficheiro)) play.vistos.push(ficheiro);
+    detalhe = `segmento ${play.vistos.indexOf(ficheiro) + 1}`;
+  }
   const passo = { t: +((agora - play.inicio) / 1000).toFixed(1), m: req.method, rota, detalhe: detalhe.trim(), ua };
   if (req.headers.range) passo.range = req.headers.range;
   play.passos.push(passo);
@@ -63,4 +88,4 @@ function recentPlays() {
   return plays.map(({ quem, at, passos, mais }) => ({ quem, at, mais, passos }));
 }
 
-module.exports = { middleware, recentPlays };
+module.exports = { middleware, recentPlays, usage };

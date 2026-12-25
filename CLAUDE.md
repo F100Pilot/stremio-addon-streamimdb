@@ -28,14 +28,15 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `stream_probe.js` — mede o débito por título e ordena
 - `sub_fetch.js` — descarrega legendas e converte para WebVTT; `subtitles_os.js` — legendas externas
 - `langs.js` — línguas (639-1 por dentro, 639-2 para o Stremio); `tmdb.js` — IMDb → TMDB
-- `plays.js` — cronologia dos últimos arranques por leitor (sem IPs nem títulos)
+- `plays.js` — cronologia dos últimos arranques por leitor (sem IPs nem títulos) e uso da última hora
 - `health.js` — testa as fontes de 5 em 5 min até ao manifesto + alertas
 - `proxy_token.js` — tokens assinados com validade
 - `diag_geral.js`, `diag_probe.js` (medição de UM título), `diag_entrega.js` (localhost vs túnel)
 - `deploy/` — auto-deploy e avisos; `public/index.html` — página inicial
 
 Para diagnosticar um leitor que não arranca: `/plays` mostra o que ele pediu, quando,
-e em que passo parou.
+e em que passo parou. `/health`: `segmentos` (o que a CDN de cada fonte responde) e `uso`
+(leitores, procuras e títulos na última hora, só em números).
 
 ## Regras de segurança (não regredir)
 - Pedidos a endereços vindos de fontes usam sempre `web` (`net.js`), nunca `axios`

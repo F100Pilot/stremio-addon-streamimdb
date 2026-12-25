@@ -221,3 +221,22 @@ test('/health e página inicial, sem títulos vistos', async () => {
   assert.doesNotMatch(JSON.stringify(h), /tt\d{5}/);
   assert.match(await text(B + '/'), /StreamIMDb Connector/);
 });
+
+test('/plays e /health: segmentos numerados, códigos da CDN e uso, sem nada de fora', async () => {
+  const quem = { 'cf-connecting-ip': '203.0.113.9', 'user-agent': 'leitor-x' };
+  const ir = u => get(u, quem);
+  const m = (await ir(hls(C + '/playlist/1', { f: 'VixSrc' }))).buf.toString();
+  const v = (await ir(m.split('\n').find(l => l.startsWith('http')))).buf.toString();
+  const segs = v.split('\n').filter(l => l.startsWith('http'));
+  for (const s of [segs[0], segs[1], segs[0]]) await ir(s);
+  await ir(seg(C + '/nao-ha'));
+  const cru = await text(B + '/plays');
+  const p = JSON.parse(cru).find(x => x.passos[0].ua === 'leitor-x');
+  assert.deepEqual(p.passos.map(x => x.detalhe), ['MASTER', 'video 1080p', 'segmento 1', 'segmento 2', 'segmento 1', 'segmento 3']);
+  assert.doesNotMatch(cru, /127\.0\.0\.1|\.html|\/v\/|nao-ha|203\.0/);
+  const h = JSON.parse(await text(B + '/health'));
+  assert.ok(h.segmentos.VixSrc.codigos['404'] >= 1); assert.ok(h.segmentos.VixSrc.falhados >= 1);
+  assert.ok(h.uso.leitores >= 1);
+  assert.deepEqual(Object.keys(h.uso), ['leitores', 'procuras', 'titulos']);
+  assert.doesNotMatch(JSON.stringify([h.uso, h.segmentos]), /tt\d|127\.0|203\.0/);
+});
