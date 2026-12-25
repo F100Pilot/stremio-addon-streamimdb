@@ -28,12 +28,27 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
     if (url.includes('vixsrc.to/api')) return { status: 200, data: { src: '/embed/1' } };
     if (url.includes('/embed/')) return { status: 200, data: `window.masterPlaylist = { params: { 'token': 'segredo', 'expires': '${exp}', 'asn': '7' }, url: 'https://vixsrc.to/playlist/9?b=1' } window.canPlayFHD = ${fhd}` };
     if (url.includes('/playlist/')) { n++; return aceita(new URL(url).searchParams) ? { status: 200, data: '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,LANGUAGE="eng",URI="a"\n#EXT-X-MEDIA:TYPE=SUBTITLES,LANGUAGE="eng",NAME="English",URI="s"\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' } : { status: 403, data: '' }; }
-    if (url.includes('enc-dec')) return { status: 200, data: { result: 'E' } };
+    if (url.includes('enc-dec.app/api/enc')) return { status: 200, data: { result: 'E' } };
     if (url.includes('vidlink.pro/api')) return { status: 200, data: { stream: { deliveryType: 'dash', requiresProxy: true, playlist: 'https://sacdn.h.com/dash/X_1080_h265/i.mpd', playlistHeaders: { Cookie: 'a=b' }, captions: [{ language: 'Português', url: 'https://v/morta' }, { language: 'English', url: 'https://v/viva' }] } } };
     if (url.includes('/sacdn/')) return { status: 200, data: '<MPD><Representation height="1080"/><Representation height="480"/></MPD>' };
     if (url.startsWith('https://v/')) return { status: url.endsWith('morta') ? 404 : 206 };
     if (url.includes('/subtitles/')) return { status: 200, data: { subtitles: ['spa', 'por', 'eng', 'pob', 'por'].map((lang, i) => ({ url: 'https://s/' + i, lang })) } };
+    // Videasy
+    if (url.includes('wecollege.net/seed')) return { status: 200, data: { seed: 'abc' } };
+    if (url.includes('wecollege.net/') && url.includes('/sources')) return { status: 200, data: 'ENCRYPTED_DATA' };
+    // VidRock
+    if (url.includes('vidrock.net/api/')) return { status: 200, data: { s1: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English' } } };
+    if (url.includes('hls.vdrk.test/')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
+    if (url.includes('sub.vdrk.site')) return { status: 200, data: [{ file: 'https://sub.vdrk.site/en.vtt', label: 'English' }] };
+    // VidNest
+    if (url.includes('new.vidnest.fun/moviebox/')) return { status: 200, data: { url: 'https://cdn.vidnest.test/master.m3u8', subtitles: [{ url: 'https://cdn.vidnest.test/en.vtt', language: 'English' }] } };
+    if (url.includes('cdn.vidnest.test/master')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' };
+    if (url.includes('cdn.videasy.test/master')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
     throw new Error('inesperado: ' + url);
+  };
+  web.post = async (url, body) => {
+    if (url.includes('enc-dec.app/api/dec-videasy')) return { status: 200, data: { status: 200, result: JSON.stringify({ url: 'https://cdn.videasy.test/master.m3u8', subtitles: [] }) } };
+    throw new Error('post inesperado: ' + url);
   };
   const d = require('../providers');
   const vix = async () => (await d.fetchSources('tt1', 'movie')).find(s => s.source === 'VixSrc');
@@ -76,7 +91,9 @@ test('fontes: contrato, e uma que rebente não leva as outras', async () => {
   assert.throws(() => d.register(d.get('VixSrc')), /repetida/);
   const vix = d.get('VixSrc'), antes = vix.resolve;
   vix.resolve = () => { throw new Error('rebentou'); };
-  assert.deepEqual((await d.fetchSources('tt30', 'movie')).map(s => s.source), ['Vidlink']);
+  const semVix = (await d.fetchSources('tt30', 'movie')).map(s => s.source);
+  assert.ok(!semVix.includes('VixSrc'), 'VixSrc rebentou e não aparece');
+  assert.ok(semVix.includes('Vidlink'), 'Vidlink sobrevive');
   vix.resolve = antes;
 });
 
@@ -142,6 +159,74 @@ test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', a
   const { get } = require('../addon');
   const s = (await get('stream', 'movie', 'tt26')).streams.find(x => /Vidlink/.test(x.title));
   assert.match(s.title, /⏳ · Vidlink/); assert.match(s.url, /\/dash\//); assert.ok(s.subtitles.length);
+  web.get = antes;
+});
+
+test('Videasy: seed + encriptação + desencriptação → HLS', async () => {
+  const d = require('../providers'), antes = web.get, antesPost = web.post;
+  const videasy = d.get('Videasy');
+  let seedOk = true, decOk = true;
+  web.get = async (u, o) => {
+    if (u.includes('wecollege.net/seed')) return seedOk ? { status: 200, data: { seed: 'test-seed' } } : { status: 500, data: null };
+    if (u.includes('wecollege.net/') && u.includes('/sources')) return { status: 200, data: 'ENC_PAYLOAD' };
+    if (u.includes('cdn.videasy.test/master')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
+    return antes(u, o);
+  };
+  web.post = async (u, body) => {
+    if (u.includes('dec-videasy')) {
+      assert.equal(body.seed, 'test-seed');
+      return decOk
+        ? { status: 200, data: { status: 200, result: JSON.stringify({ url: 'https://cdn.videasy.test/master.m3u8', subtitles: [{ url: 'https://cdn.videasy.test/pt.vtt', language: 'Portuguese' }] }) } }
+        : { status: 200, data: { status: 500, error: 'falhou' } };
+    }
+    throw new Error('post inesperado: ' + u);
+  };
+  const r = await videasy.resolve({ tmdbId: 11, type: 'movie', title: 'X', year: 2020, imdbId: 'tt1' });
+  assert.ok(r && r.length); assert.match(r[0].url, /cdn\.videasy\.test/); assert.equal(r[0].quality, '1080p');
+  assert.equal(r[0].subtitles.length, 1);
+  seedOk = false; assert.equal(await videasy.resolve({ tmdbId: 11, type: 'movie', title: 'X', year: 2020, imdbId: 'tt1' }), null);
+  seedOk = true; decOk = false; assert.equal(await videasy.resolve({ tmdbId: 11, type: 'movie', title: 'X', year: 2020, imdbId: 'tt1' }), null);
+  web.get = antes; web.post = antesPost;
+});
+
+test('VidRock: encriptação AES-CBC + API + legendas', async () => {
+  const d = require('../providers'), antes = web.get;
+  const vidrock = d.get('VidRock');
+  web.get = async (u, o) => {
+    if (u.includes('vidrock.net/api/')) {
+      assert.match(u, /\/api\/(movie|tv)\//);
+      return { status: 200, data: { s1: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English' } } };
+    }
+    if (u.includes('hls.vdrk.test/')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
+    if (u.includes('sub.vdrk.site')) return { status: 200, data: [{ file: 'https://sub.vdrk.site/en.vtt', label: 'English' }, { file: 'https://sub.vdrk.site/pt.vtt', label: 'Portuguese' }] };
+    return antes(u, o);
+  };
+  const r = await vidrock.resolve({ tmdbId: 11, type: 'movie' });
+  assert.ok(r && r.length); assert.match(r[0].url, /hls\.vdrk\.test/); assert.equal(r[0].quality, '1080p');
+  assert.equal(r[0].subtitles.length, 2);
+  const rTv = await vidrock.resolve({ tmdbId: 11, type: 'series', season: 1, episode: 2 });
+  assert.ok(rTv && rTv.length);
+  web.get = async () => ({ status: 404, data: null });
+  assert.equal(await vidrock.resolve({ tmdbId: 11, type: 'movie' }), null);
+  web.get = antes;
+});
+
+test('VidNest: base64 próprio + dois formatos de resposta', async () => {
+  const d = require('../providers'), antes = web.get;
+  const vidnest = d.get('VidNest');
+  const { decodeVN } = (() => { delete require.cache[require.resolve('../providers/vidnest')]; return require('../providers/vidnest'); })();
+  web.get = async (u, o) => {
+    if (u.includes('new.vidnest.fun/moviebox/movie/')) return { status: 200, data: { url: 'https://cdn.vidnest.test/master.m3u8', subtitles: [{ url: 'https://cdn.vidnest.test/en.vtt', language: 'English' }] } };
+    if (u.includes('new.vidnest.fun/moviebox/tv/')) return { status: 200, data: { sources: [{ file: 'https://cdn.vidnest.test/tv.m3u8', label: '720p' }], tracks: [{ file: 'https://cdn.vidnest.test/pt.vtt', kind: 'captions', label: 'Portuguese' }] } };
+    if (u.includes('cdn.vidnest.test/master') || u.includes('cdn.vidnest.test/tv')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' };
+    return antes(u, o);
+  };
+  const rMovie = await vidnest.resolve({ tmdbId: 11, type: 'movie' });
+  assert.ok(rMovie && rMovie.length); assert.match(rMovie[0].url, /cdn\.vidnest\.test/); assert.equal(rMovie[0].subtitles.length, 1);
+  const rTv = await vidnest.resolve({ tmdbId: 11, type: 'series', season: 1, episode: 2 });
+  assert.ok(rTv && rTv.length); assert.equal(rTv[0].subtitles.length, 1);
+  web.get = async () => ({ status: 500, data: null });
+  assert.equal(await vidnest.resolve({ tmdbId: 11, type: 'movie' }), null);
   web.get = antes;
 });
 
