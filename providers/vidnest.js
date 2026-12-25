@@ -42,13 +42,23 @@ function decodeVN(data) {
 }
 
 async function vnFetch(url, diag) {
+  // Como texto, para não rebentar (ERR_BAD_RESPONSE) quando a resposta não é
+  // JSON — é preciso ver o status e o tipo para perceber o que vem.
   const res = await web.get(url, {
-    headers: VN_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
+    headers: VN_HEADERS, timeout: TIMEOUT, responseType: 'text',
+    transformResponse: x => x, validateStatus: s => s < 500,
   });
-  if (diag) diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
-  if (res.status !== 200 || !res.data) return null;
-  const raw = res.data;
-  if (diag && raw && typeof raw === 'object') diag.api.topo = Object.keys(raw).slice(0, 12);
+  const body = typeof res.data === 'string' ? res.data : '';
+  if (diag) diag.api = { status: res.status, ct: res.headers?.['content-type'], len: body.length };
+  if (res.status !== 200) return null;
+  let raw = null;
+  if (res.data && typeof res.data === 'object') raw = res.data;   // (testes devolvem objecto)
+  else if (body) {
+    try { raw = JSON.parse(body); }
+    catch { if (diag) diag.api.parse = 'não-JSON: ' + body.slice(0, 16).replace(/\s+/g, ' '); return null; }
+  }
+  if (!raw) return null;
+  if (diag && typeof raw === 'object') diag.api.topo = Object.keys(raw).slice(0, 12);
   if (raw.encrypted && raw.data) {
     try {
       const dec = JSON.parse(decodeVN(raw.data));
@@ -56,7 +66,7 @@ async function vnFetch(url, diag) {
       return dec;
     } catch (e) { if (diag) diag.decode = { cifrado: true, ok: false, erro: e.message }; return null; }
   }
-  if (diag) diag.decode = { cifrado: false, keys: raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 12) : null };
+  if (diag) diag.decode = { cifrado: false, keys: typeof raw === 'object' ? Object.keys(raw).slice(0, 12) : null };
   return raw;
 }
 

@@ -28,6 +28,21 @@ const hostOf = u => { try { return new URL(u).host; } catch { return null; } };
 // Um URL que começa por https?:// é endereço em claro; senão parece um blob cifrado.
 const looksPlain = u => /^https?:\/\//i.test(String(u || ''));
 
+// Diagnóstico de uma lane: nomes dos campos e, do campo que parece um
+// endereço, se vem em claro (host) ou como blob cifrado (só o comprimento).
+// Nunca devolve valores — só nomes, host e tamanhos.
+function laneShape(lane, nome) {
+  if (!lane || typeof lane !== 'object') return { lane: nome, tipo: typeof lane };
+  const campos = Object.keys(lane).slice(0, 12);
+  const out = { lane: nome, campos };
+  for (const [k, v] of Object.entries(lane)) {
+    if (typeof v !== 'string' || v.length < 12) continue;
+    if (looksPlain(v)) { out.campoUrl = k; out.claro = true; out.host = hostOf(v); break; }
+    if (/^[A-Za-z0-9\-_+/=]+$/.test(v)) { out.campoBlob = k; out.claro = false; out.blobLen = v.length; }
+  }
+  return out;
+}
+
 // A cifra usa uma chave pública de 32 bytes e IV = primeiros 16 bytes da chave.
 const PASSPHRASE = 'x7k9mPqT2rWvY8zA5bC3nF6hJ2lK4mN9';
 
@@ -84,11 +99,8 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
       diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
       if (res.data && typeof res.data === 'object') {
         diag.api.keys = Object.keys(res.data).slice(0, 12);
-        // Para cada lane: tem url? parece em claro ou blob cifrado? (host só)
-        diag.api.lanes = Object.entries(res.data).slice(0, 8).map(([k, v]) => ({
-          lane: k, temUrl: !!(v && v.url), claro: v && v.url ? looksPlain(v.url) : null,
-          host: v && v.url && looksPlain(v.url) ? hostOf(v.url) : null,
-        }));
+        // Forma de cada lane: nomes dos campos e onde está o endereço (sem valores).
+        diag.api.lanes = Object.entries(res.data).slice(0, 8).map(([k, v]) => laneShape(v, k));
       }
     }
     if (res.status !== 200 || !res.data || typeof res.data !== 'object') {

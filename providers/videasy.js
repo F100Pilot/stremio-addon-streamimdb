@@ -55,7 +55,15 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId, di
       headers: VIDEASY_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
     });
     const seed = seedRes.data && seedRes.data.seed;
-    if (diag) diag.seed = { status: seedRes.status, hasSeed: !!seed };
+    if (diag) {
+      // content-type + início do corpo distinguem Cloudflare/geobloqueio de 403 simples.
+      const corpo = typeof seedRes.data === 'string' ? seedRes.data : JSON.stringify(seedRes.data || '');
+      diag.seed = {
+        status: seedRes.status, hasSeed: !!seed,
+        ct: seedRes.headers?.['content-type'], server: seedRes.headers?.server,
+        inicio: corpo.slice(0, 40).replace(/\s+/g, ' '),
+      };
+    }
     if (!seed) { console.log('[dc:videasy] sem seed'); return null; }
 
     // Passo 2: pedir fontes encriptadas a um servidor
