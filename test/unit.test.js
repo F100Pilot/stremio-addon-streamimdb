@@ -35,15 +35,15 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
     if (url.includes('/subtitles/')) return { status: 200, data: { subtitles: ['spa', 'por', 'eng', 'pob', 'por'].map((lang, i) => ({ url: 'https://s/' + i, lang })) } };
     throw new Error('inesperado: ' + url);
   };
-  const d = require('../datacenter_scraper');
-  const vix = async () => (await d.fetchFromDatacenterSources('tt1', 'movie')).find(s => s.source === 'VixSrc');
+  const d = require('../providers');
+  const vix = async () => (await d.fetchSources('tt1', 'movie')).find(s => s.source === 'VixSrc');
   let q = new URL((await vix()).url).searchParams;
   assert.equal(q.get('asn'), '7'); assert.equal(q.get('b'), '1'); assert.equal(q.get('h'), null);
   fhd = true; assert.equal(new URL((await vix()).url).searchParams.get('h'), '1');
   fhd = false; aceita = p => p.get('h') === '1'; assert.ok(await vix());
   n = 0; await vix(); assert.equal(n, 1, 'fica com a forma que funcionou');
   aceita = () => false; assert.equal(await vix(), undefined, 'recusada → fora da lista');
-  const c = await d.checkVixsrc(11); assert.equal(c.ok, false); assert.doesNotMatch(JSON.stringify(c), /segredo/);
+  const c = await d.get('VixSrc').check(11); assert.equal(c.ok, false); assert.doesNotMatch(JSON.stringify(c), /segredo/);
   aceita = () => true;
 
   // Lista completa: legendas da fonte primeiro, externas só nas línguas em falta.
@@ -57,14 +57,31 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
 });
 
 test('renovar uma fonte: só ids e fontes conhecidas', async () => {
-  const { renewSource } = require('../datacenter_scraper');
+  const { renewSource } = require('../providers');
   assert.match((await renewSource('tt1:1:2', 'VixSrc')).url, /vixsrc\.to\/playlist/);
   assert.equal((await renewSource('tt1', 'Vidlink')).kind, 'dash');
   for (const [i, f] of [['tt1/../x', 'VixSrc'], ['tt1', 'constructor'], [undefined, undefined]]) assert.equal(await renewSource(i, f), null);
 });
 
+test('fontes: contrato, e uma que rebente não leva as outras', async () => {
+  const d = require('../providers');
+  // Os nomes vão dentro dos endereços já entregues ao Stremio.
+  assert.deepEqual(d.all().map(p => p.name).slice(0, 2), ['VixSrc', 'Vidlink']);
+  for (const p of d.all()) {
+    const r = await p.resolve({ imdbId: 'tt1', tmdbId: 11, type: p.types[0], season: 1, episode: 2 });
+    for (const s of r) { assert.match(s.url, /^https:/); assert.ok(p.formats.includes(s.kind || 'hls')); assert.ok(s.quality); }
+  }
+  const boa = { name: 'X', types: ['movie'], formats: ['hls'], resolve: () => null, check: () => null };
+  for (const [k, v] of [['name', ''], ['types', ['anime']], ['formats', []], ['resolve', null], ['check', null]]) assert.throws(() => d.register({ ...boa, [k]: v }), new RegExp(k));
+  assert.throws(() => d.register(d.get('VixSrc')), /repetida/);
+  const vix = d.get('VixSrc'), antes = vix.resolve;
+  vix.resolve = () => { throw new Error('rebentou'); };
+  assert.deepEqual((await d.fetchSources('tt30', 'movie')).map(s => s.source), ['Vidlink']);
+  vix.resolve = antes;
+});
+
 test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', async () => {
-  const d = require('../datacenter_scraper'), antes = web.get;
+  const d = require('../providers'), antes = web.get;
   let stream, demora = 0;
   const dash = (n, extra) => ({ type: 'dash', deliveryType: 'dash', requiresProxy: true, playlist: `https://c/${n}/i.mpd`, headers: { Cookie: 'x' }, playlistHeaders: { Cookie: 'x' }, ...extra });
   web.get = async (u, o) => {
@@ -75,7 +92,7 @@ test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', a
     if (/\/proxy\//.test(u)) { assert.match(u, /headers=%7B%22A%22%3A%221%22%2C%22B%22%3A%222%22%7D&host=https%3A%2F%2Fc$/); return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\nv\n' }; }
     return antes(u, o);
   };
-  const lista = async id => (await d.fetchFromDatacenterSources(id, 'movie')).find(s => s.source === 'Vidlink');
+  const lista = async id => (await d.fetchSources(id, 'movie')).find(s => s.source === 'Vidlink');
   stream = dash(480); assert.equal((await lista('tt20')).quality, '480p');
   stream = dash(480, { alternates: { a: dash(1080), b: dash('mau') } }); assert.equal((await lista('tt21')).quality, '1080p');
   stream = { deliveryType: 'hls', requiresProxy: true, playlist: 'https://c/h/i.m3u8', playlistHeaders: { B: '2', A: '1' } };

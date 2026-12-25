@@ -3,7 +3,8 @@ const { web } = require('./net');
 const { UA } = require('./config');
 const { convertImdbToTmdb } = require('./tmdb');
 const { shortLang, toIso3 } = require('./langs');
-const { fetchFromDatacenterSources, detectQuality } = require('./datacenter_scraper');
+const sources = require('./providers');
+const { detectQuality } = require('./providers/quality');
 const { fetchExternalSubtitles } = require('./subtitles_os');
 const { subtitleExists } = require('./sub_fetch');
 const { probeStreams, orderStreams, probeStats } = require('./stream_probe');
@@ -76,12 +77,12 @@ async function annotateStreams(streams, originalLanguage = null) {
 // Qualquer falha aqui é engolida — legendas são um extra, não podem impedir
 // o stream de ser devolvido.
 async function addExternalSubtitles(streams, imdbId, type, season, episode) {
-  const vidlink = streams.filter(s => s.source === 'Vidlink' && s.subtitles && s.subtitles.length);
+  const porConfirmar = streams.filter(s => sources.get(s.source)?.deadSubs && s.subtitles && s.subtitles.length);
   const [subs] = await Promise.all([
     fetchExternalSubtitles(imdbId, type, season, episode),
-    // Tira as legendas mortas do Vidlink nas línguas que interessam, para as
-    // externas ocuparem o lugar delas.
-    ...vidlink.map(async s => {
+    // Tira as legendas mortas nas línguas que interessam, para as externas
+    // ocuparem o lugar delas.
+    ...porConfirmar.map(async s => {
       const vivas = await Promise.all(s.subtitles.map(t => !['pt', 'pt-br', 'en'].includes(t.lang) || subtitleExists(t.url, t.referer)));
       s.subtitles = s.subtitles.filter((_, i) => vivas[i]);
     }),
@@ -175,11 +176,11 @@ async function fetchVideoSource(imdbId, type = 'movie', season = null, episode =
     const marca = etapa => console.log(`[tempo] ${key} · ${etapa}: ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     let dcStreams = null, partialList = false;
     try {
-      dcStreams = await fetchFromDatacenterSources(imdbId, type, season, episode);
-      if (dcStreams) console.log('[scraper] datacenter sources OK');
-      marca('fontes (VixSrc/Vidlink)');
+      dcStreams = await sources.fetchSources(imdbId, type, season, episode);
+      if (dcStreams) console.log('[scraper] fontes OK');
+      marca('fontes');
       partialList = !!(dcStreams && dcStreams.partial);
-    } catch (e) { console.log('[scraper] datacenter sources falhou:', e.message); }
+    } catch (e) { console.log('[scraper] fontes falharam:', e.message); }
 
     // Medição de débito por título. Arranca já, em paralelo com o que se segue
     // (TMDB, legendas) para não acrescentar latência à 1.ª reprodução.

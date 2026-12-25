@@ -6,7 +6,7 @@
 // legendas, manifestos, chave e 1.os segmentos): ao passar para ele já está tudo
 // aqui. É só tráfego CDN → servidor, não gasta upload. NEXT_EPISODE=off desliga.
 const scraper = require('./scraper');
-const sources = require('./datacenter_scraper');
+const sources = require('./providers');
 const prefetch = require('./prefetch');
 
 const ENABLED  = process.env.NEXT_EPISODE !== 'off';
@@ -83,8 +83,8 @@ async function prepareNext(id, io) {
   // O seguinte, ou o 1.º da temporada a seguir se este era o último.
   for (const [ns, ne] of [[+s, +e + 1], [+s + 1, 1]]) {
     const next = `${tt}:${ns}:${ne}`;
-    // Aqui há tempo: espera-se pelo Vidlink, para a lista sair completa.
-    await sources.renewSource(next, 'Vidlink', '');
+    // Aqui há tempo: espera-se pelas fontes lentas, para a lista sair completa.
+    await Promise.all(sources.all().filter(p => p.softMs).map(p => sources.renewSource(next, p.name, '')));
     const r = await scraper.fetchVideoSource(tt, 'series', String(ns), String(ne));
     if (!r?.streams?.length) continue;
     scraper.keepCached(tt, 'series', ns, ne, KEEP_MS);

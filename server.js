@@ -15,7 +15,7 @@ const { web } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const tokens = require('./proxy_token');
-const sources = require('./datacenter_scraper');
+const sources = require('./providers');
 const nextEp = require('./next_episode');
 const { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl } = require('./hls_rewrite');
 const { loadSubtitle } = require('./sub_fetch');
@@ -67,7 +67,7 @@ app.get('/health', (req, res) => {
     prefetch: prefetch.prefetchStats(),
     chaveTmdb: TMDB_KEY_ORIGIN,
     enderecos: tokens.stats,
-    vidlink: sources.vidlinkStats(),
+    ...sources.stats(),
     seguinte: nextEp.nextStats(),
     memory: { heapUsedMB: mb(mem.heapUsed), heapTotalMB: mb(mem.heapTotal), rssMB: mb(mem.rss) },
   });

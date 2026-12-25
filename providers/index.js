@@ -1,0 +1,124 @@
+'use strict';
+// Registo das fontes de vídeo e procura em todas elas.
+//
+// Uma fonte é um ficheiro desta pasta, acrescentado a `register` aqui em baixo:
+//   name     — vai dentro dos endereços já entregues ao Stremio: NUNCA mudar
+//   types    — 'movie' e/ou 'series'
+//   formats  — 'hls' e/ou 'dash'; o 1.º é o assumido enquanto não se sabe
+//   resolve({ imdbId, tmdbId, type, season, episode })
+//            → [{ url, quality, referer, subtitles, kind }] ou null
+//   check(tmdbId) → { ok, message, diag? }, para o health check
+// Opcionais:
+//   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
+//   referer  — o da entrada `⏳` de uma fonte lenta
+//   deadSubs — anuncia legendas já apagadas: confirmam-se antes de as mostrar
+//   stats()  — sai no /health com o nome da fonte em minúsculas
+const { convertImdbToTmdb } = require('../tmdb');
+
+const TYPES = ['movie', 'series'], FORMATS = ['hls', 'dash'];
+const registry = new Map();
+
+function register(p) {
+  const subset = (a, all) => Array.isArray(a) && a.length > 0 && a.every(x => all.includes(x));
+  const falta = [
+    !(typeof p.name === 'string' && p.name) && 'name',
+    !subset(p.types, TYPES) && 'types',
+    !subset(p.formats, FORMATS) && 'formats',
+    typeof p.resolve !== 'function' && 'resolve',
+    typeof p.check !== 'function' && 'check',
+  ].filter(Boolean);
+  if (falta.length) throw new Error(`fonte ${p.name || '?'} inválida: ${falta.join(', ')}`);
+  if (registry.has(p.name)) throw new Error(`fonte repetida: ${p.name}`);
+  registry.set(p.name, p);
+}
+
+// A ordem é a da lista.
+register(require('./vixsrc'));
+register(require('./vidlink'));
+
+const all = () => [...registry.values()];
+const get = name => registry.get(name);
+
+// Uma fonte que rebente não leva as outras atrás.
+async function resolve(p, title) {
+  try { return await p.resolve(title); }
+  catch (e) { console.log(`[fontes] ${p.name} erro: ${e.message}`); return null; }
+}
+
+// Procuras de UMA fonte, feitas ou a decorrer: "id|fonte" → { p, until }. Serve a
+// lista (a fonte lenta que chegou tarde), o play de uma entrada ainda por resolver e
+// a renovação de endereços guardados. Os leitores repetem o pedido várias vezes
+// seguidas: respondem todos com a mesma procura.
+const searches = new Map();
+function search(id, source, tmdbId, ttl) {
+  const key = `${id}|${source}`;
+  for (const [k, e] of searches) if (e.until < Date.now()) searches.delete(k);
+  let e = searches.get(key);
+  if (!e) {
+    const [imdbId, season, episode] = id.split(':');
+    e = { until: Date.now() + ttl };
+    e.p = resolve(get(source), { imdbId, tmdbId, type: season ? 'series' : 'movie', season, episode })
+      .then(r => (r && r[0]) || null)
+      .then(r => { if (!r) e.until = Math.min(e.until, Date.now() + 60 * 1000); return r; });
+    searches.set(key, e);
+  }
+  return e.p;
+}
+
+// Procura em TODAS as fontes e devolve todas as que resolverem: cada uma traz faixas
+// de áudio diferentes e é o utilizador que escolhe.
+//
+// Não se segura a lista pelas lentas: depois de uma rápida responder espera-se no
+// máximo `softMs`. A que não chegar aparece na mesma, por resolver (`pending`), e é o
+// play que espera pela procura já a decorrer. Só falta na lista quando respondeu que
+// não tem o título.
+async function fetchSources(imdbId, type, season, episode) {
+  const tmdb = await convertImdbToTmdb(imdbId);
+  if (!tmdb) { console.log('[fontes] falha ao converter IMDb → TMDB (TMDB_API_KEY?)'); return null; }
+  const tmdbId = tmdb.id;
+  console.log(`[fontes] IMDb ${imdbId} → TMDB ${tmdbId}`);
+
+  const id = type === 'series' ? `${imdbId}:${season}:${episode}` : imdbId;
+  const usadas = all().filter(p => p.types.includes(type));
+  const found = new Map();   // nome → streams; sem entrada = ainda a procurar
+  const run = p => (p.softMs
+    ? search(id, p.name, tmdbId, 10 * 60 * 1000).then(r => (r ? [r] : []))
+    : resolve(p, { imdbId, tmdbId, type, season, episode })
+  ).then(r => { found.set(p.name, r || []); });
+
+  const lentas = usadas.filter(p => p.softMs).map(p => ({ p, done: run(p) }));
+  await Promise.all(usadas.filter(p => !p.softMs).map(run));
+  const temRapida = usadas.some(p => !p.softMs && found.get(p.name).length);
+  await Promise.all(lentas.map(({ p, done }) => (temRapida
+    ? Promise.race([done, new Promise(r => { const t = setTimeout(r, p.softMs); if (t.unref) t.unref(); })])
+    : done)));   // sem uma rápida, as lentas são tudo o que há: espera-se por elas
+
+  let partial = false;
+  const streams = usadas.flatMap(p => {
+    if (found.has(p.name)) return found.get(p.name).map(s => ({ ...s, source: p.name }));
+    partial = true;
+    return [{ url: '', kind: p.formats[0], quality: '⏳', referer: p.referer, pending: true, source: p.name }];
+  });
+
+  if (!streams.length) return null;
+  console.log(`[fontes] ${streams.length} stream(s): ${streams.map(s => s.source + (s.pending ? ' (a caminho)' : '')).join(', ')}`);
+  if (partial) streams.partial = true;
+  return streams;
+}
+
+// Procura UMA fonte de um título: para um endereço guardado que já não serve, ou
+// para uma entrada que foi para a lista por resolver. `badUrl` é o que falhou.
+async function renewSource(id, source, badUrl) {
+  const m = /^(tt\d+)(?::\d+:\d+)?$/.exec(id || '');
+  if (!m || !registry.has(source)) return null;
+  const tmdb = await convertImdbToTmdb(m[1]).catch(() => null);
+  if (!tmdb) return null;
+  const r = await search(id, source, tmdb.id, 60 * 1000);
+  if (!r || r.url !== badUrl) return r;
+  searches.delete(`${id}|${source}`);   // o que estava guardado é o próprio que falhou
+  return search(id, source, tmdb.id, 60 * 1000);
+}
+
+const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => [p.name.toLowerCase(), p.stats()]));
+
+module.exports = { register, all, get, fetchSources, renewSource, stats };

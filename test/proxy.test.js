@@ -53,7 +53,7 @@ before(async () => {
   process.env.SERVER_URL = B = `http://127.0.0.1:${port}`;
   ({ sign } = require('../proxy_token'));
   // A "procura" de uma fonte dá sempre o endereço bom da CDN falsa.
-  const d = require('../datacenter_scraper');
+  const d = require('../providers');
   d.renewSource = async (id, f) => {
     renovacoes.push(`${id}|${f}`);
     if (id === 'tt9') return null;

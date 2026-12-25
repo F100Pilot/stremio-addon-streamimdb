@@ -1,7 +1,7 @@
 'use strict';
 const axios = require('axios');   // só para os alertas: podem ir para a rede de casa
 const { slowSources } = require('./stream_probe');
-const { checkVixsrc, checkVidlink } = require('./datacenter_scraper');
+const sources = require('./providers');
 const { subStats } = require('./sub_fetch');
 const { searchStats } = require('./subtitles_os');
 let nodemailer;
@@ -51,36 +51,23 @@ let degradedAlert = false;   // saiu o aviso? (sem ele também não há "reposta
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-// Fonte 1: VixSrc, até ao master. Só a API não chega: em Dez/2026 ela dava 200
-// com `src` enquanto o master dava 403 em todos os títulos, e o estado dizia OK.
-let vixDiag = null;
-async function testVixsrc() {
+const diags = {};   // "vixsrcDiag" → resumo da última tentativa
+
+async function testSource(p) {
   try {
-    const { ok, diag } = await checkVixsrc(TEST_TMDB);
-    vixDiag = diag;
-    if (ok) return { ok: true, message: 'VixSrc OK' };
-    const st = diag && !diag.ok ? diag.tentativas.map(t => t.status).join('/') : 'sem resposta útil';
-    return { ok: false, message: `VixSrc: master recusado (${st})` };
+    const r = await p.check(TEST_TMDB);
+    if (r.diag !== undefined) diags[`${p.name.toLowerCase()}Diag`] = r.diag;
+    return { name: p.name, ok: r.ok, message: r.message };
   } catch (e) {
-    return { ok: false, message: `VixSrc: ${e.message}` };
+    return { name: p.name, ok: false, message: `${p.name}: ${e.message}` };
   }
 }
 
-// Fonte 2: Vidlink, até ao manifesto DASH.
-async function testVidlink() {
-  try {
-    const { ok } = await checkVidlink(TEST_TMDB);
-    return ok ? { ok: true, message: 'Vidlink OK' } : { ok: false, message: 'Vidlink: sem vídeo na resposta' };
-  } catch (e) {
-    return { ok: false, message: `Vidlink: ${e.message}` };
-  }
-}
-
-// O serviço está de pé se PELO MENOS UMA fonte responder. Com só uma viva
-// fica "degradado": ainda serve, mas sem rede de segurança — e é justamente
+// O serviço está de pé se PELO MENOS UMA fonte responder. Com alguma em baixo
+// fica "degradado": ainda serve, mas com menos alternativas — e é justamente
 // aí que interessa ser avisado, antes de ficar sem nada.
 async function testAPI() {
-  const [vix, vid] = await Promise.all([testVixsrc(), testVidlink()]);
+  const testes = await Promise.all(sources.all().map(testSource));
 
   // Medição por título (stream_probe.js): uma fonte pode RESPONDER e ainda assim
   // entregar os segmentos mais devagar do que são consumidos — foi o que se viu
@@ -92,22 +79,17 @@ async function testAPI() {
     .join(', ');
 
   lastDetail = {
-    vixsrc: vix.message, vidlink: vid.message,
+    ...Object.fromEntries(testes.map(t => [t.name.toLowerCase(), t.message])),
     medido: lentas.length ? `lentas: ${lentasTxt}` : 'sem fontes lentas',
   };
 
-  const vivas = [vix.ok && 'VixSrc', vid.ok && 'Vidlink'].filter(Boolean);
-  if (!vivas.length) {
-    return { ok: false, message: `ambas em baixo. ${vix.message} | ${vid.message}` };
-  }
+  const vivas = testes.filter(t => t.ok), mortas = testes.filter(t => !t.ok);
+  const falhas = mortas.map(t => t.message).join(' | ');
+  if (!vivas.length) return { ok: false, message: `todas em baixo. ${falhas}` };
 
-  let r;
-  if (vivas.length === 2) {
-    r = { ok: true, message: 'ambas as fontes OK' };
-  } else {
-    const morta = vix.ok ? vid.message : vix.message;
-    r = { ok: true, degraded: true, message: `degradado — só ${vivas[0]} viva. Falha: ${morta}` };
-  }
+  const r = mortas.length
+    ? { ok: true, degraded: true, message: `degradado — a funcionar: ${vivas.map(t => t.name).join(', ')}. Falha: ${falhas}` }
+    : { ok: true, message: 'todas as fontes OK' };
 
   if (lentas.length) {
     // `slow` distingue "lenta" de "em baixo" no texto do alerta: o remédio é
@@ -196,8 +178,8 @@ async function healthCheck() {
       alertSent  = false;
     }
 
-    // "Degradado" = uma fonte viva, outra em baixo. Ainda serve streams, mas
-    // sem alternativa se a que resta cair. Avisa uma única vez por avaria.
+    // "Degradado" = pelo menos uma fonte em baixo. Ainda serve streams, mas
+    // com menos alternativas. Avisa uma única vez por avaria.
     if (result.degraded) {
       if (++degradedRun >= DEGRADED_CHECKS && !degradedAlert) {
         degradedAlert = true;
@@ -208,7 +190,7 @@ async function healthCheck() {
             : '⚠️ <b>StreamIMDb — Fonte em baixo</b>',
           result.slow
             ? `${result.message}\n<i>O serviço responde, mas o vídeo vai parar para carregar nestes títulos.</i>`
-            : `${result.message}\n<i>O serviço continua a funcionar, mas sem redundância.</i>`,
+            : `${result.message}\n<i>O serviço continua a funcionar, mas com menos fontes.</i>`,
         );
       }
       lastStatus = 'degraded';
@@ -247,7 +229,7 @@ function getHealthStatus() {
     lastCheck: lastCheckAt,
     lastMessage: lastMsg,
     sources: lastDetail,
-    vixsrcDiag: vixDiag,
+    ...diags,
     legendas: { pesquisa: searchStats(), ficheiros: subStats() },
     checkInterval: Math.floor(CHECK_INTERVAL / 1000),
     telegram: TG_TOKEN ? 'configurado' : 'não configurado',
