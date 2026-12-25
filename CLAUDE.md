@@ -89,7 +89,8 @@ As duas respondem cifrado em AES-256-GCM (`gcm.js`), com uma chave que vem do bu
 site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se a nova no `.env`
 (`VIDROCK_KEY`, `VIDNEST_SECRET`; `VIDNEST_API` se mudarem de domínio). O `/health`
 (`vidrockDiag`, `vidnestDiag`) diz "desencriptação falhou" quando é isso.
-- **VidRock**: várias "lanes"; abrem-se todas e fica a de maior resolução.
+- **VidRock**: várias "lanes"; abrem-se todas e fica a de maior resolução. A CDN rotula
+  os segmentos TS de `audio/ogg`, `video/webm`, `video/mp4`…: saem sempre `video/MP2T` (`segmentType`).
 - **VidNest**: servidores `flixhq` → `allmovies` → `yflix`, até um abrir. Só HLS: um MP4 iria
   directo para o leitor, com o IP de quem vê. A CDN dela deixa às vezes uma playlist
   pendurada 10-17 s e responde logo ao pedido seguinte — é para isso que existe o `hedged`.

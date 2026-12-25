@@ -14,6 +14,7 @@
 //   limited  — cobre poucos títulos: aparece no /health, mas não conta para o estado
 //              do serviço nem para os alertas
 //   referer  — o da entrada `⏳` de uma fonte lenta
+//   segmentType — tipo verdadeiro dos segmentos, se a CDN os disfarçar (exige `referer`)
 //   deadSubs — anuncia legendas já apagadas: confirmam-se antes de as mostrar
 //   stats()  — sai no /health com o nome da fonte em minúsculas
 const { convertImdbToTmdb } = require('../tmdb');
@@ -44,6 +45,7 @@ register(require('./archive'));
 
 const all = () => [...registry.values()];
 const get = name => registry.get(name);
+const segmentType = referer => all().find(p => p.segmentType && p.referer === referer)?.segmentType;
 
 // Uma fonte que rebente não leva as outras atrás.
 async function resolve(p, title) {
@@ -132,4 +134,5 @@ async function renewSource(id, source, badUrl) {
 
 const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => [p.name.toLowerCase(), p.stats()]));
 
-module.exports = { register, all, get, fetchSources, renewSource, stats };
+module.exports = {
+  segmentType, register, all, get, fetchSources, renewSource, stats };

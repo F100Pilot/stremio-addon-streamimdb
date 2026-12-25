@@ -43,6 +43,7 @@ before(async () => {
     if (u.pathname === '/sub.gz') return ok('application/gzip', zlib.gzipSync(SRT));
     if (u.pathname === '/bomba.gz') return ok('application/gzip', zlib.gzipSync(Buffer.alloc(40 * 1024 * 1024)));
     if (u.pathname === '/sacdn/x.mpd') return ok('application/dash+xml', '<MPD><AdaptationSet contentType="video"><Representation id="0" height="1080"><SegmentTemplate media="/sacdn/c-$Number$.m4s?host=https%3A%2F%2Fcdn&amp;sc=A"/></Representation><Representation id="1" height="720"/></AdaptationSet><AdaptationSet contentType="audio" lang="und"><Representation id="2"/></AdaptationSet></MPD>');
+    if (u.pathname.startsWith('/disfarce/')) return ok(u.searchParams.get('t'), SEG);
     if (u.pathname.startsWith('/sacdn/')) return ok('video/mp4', SEG);
     res.writeHead(404); res.end('nada');
   });
@@ -102,6 +103,16 @@ test('CDN que comprime à força: bytes certos e sem Content-Length errado', asy
   assert.deepEqual((await get(seg(C + '/gz-forcado'))).buf, SEG);
 });
 test('um 503 da CDN repete-se uma vez', async () => assert.deepEqual((await get(seg(C + '/instavel'))).buf, SEG));
+test('VidRock: o tipo falso da CDN não chega ao leitor; o das outras fontes mantém-se', async () => {
+  const tipo = async (r, p, t, m, h) => (await get(`${B}/seg/${sign({ u: `${C}/disfarce/${p}?t=${encodeURIComponent(t)}`, r })}.ts`, h, m)).h.get('content-type');
+  for (const t of ['audio/ogg', 'video/webm', 'video/quicktime', 'video/mp4', 'text/html']) {
+    for (const p of ['a', 'b.mp4']) assert.equal(await tipo('https://vidrock.net/', p, t), 'video/MP2T', `${p} ${t}`);
+  }
+  assert.equal(await tipo('https://vidrock.net/', 'b.mp4', 'video/mp4', 'HEAD'), 'video/MP2T');
+  assert.equal(await tipo('https://vidrock.net/', 'k.key', 'text/plain'), 'application/octet-stream');
+  assert.equal(await tipo('https://vidnest.fun/', 'a', 'video/mp4'), 'video/mp4');
+  assert.equal(await tipo('https://vidnest.fun/', 'a.m4s', 'text/plain'), 'video/mp4');
+});
 test('segmento inexistente → 502', async () => assert.equal((await get(seg(C + '/nao-ha'))).status, 502));
 
 test('legendas: Latin-1, gz e SRT', async () => {

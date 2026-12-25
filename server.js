@@ -209,9 +209,11 @@ app.get('/dash/:token.mpd', async (req, res) => {
 
 // O tipo não vem da CDN: a VixSrc disfarça os segmentos de text/html, e servir
 // HTML de terceiros no nosso domínio era abrir a porta a páginas falsas.
-function mediaType(url, upstreamType) {
+function mediaType(url, upstreamType, referer) {
   const p = new URL(url).pathname;
   if (/\.key$/i.test(p)) return 'application/octet-stream';
+  const fixo = sources.segmentType(referer);
+  if (fixo) return fixo;
   if (/\.(mp4|m4s|m4a|m4v)$/i.test(p)) return 'video/mp4';
   return /^(video|audio)\//i.test(upstreamType || '') ? upstreamType : 'video/MP2T';
 }
@@ -247,7 +249,7 @@ async function proxyMedia(req, res, url, referer) {
     if (up.headers[h]) res.set(h, up.headers[h]);
   }
   res.set('Accept-Ranges', up.headers['accept-ranges'] || 'bytes');
-  res.set('Content-Type', mediaType(url, up.headers['content-type']));
+  res.set('Content-Type', mediaType(url, up.headers['content-type'], referer));
 
   // Se a CDN comprimir mesmo assim, descomprime-se aqui e tira-se o Content-Length
   // (é o do corpo COMPRIMIDO): com ele o player esperava bytes que nunca chegam.
@@ -269,13 +271,13 @@ async function proxyMedia(req, res, url, referer) {
 }
 
 async function serveSegment(req, res, url, referer) {
-  if (req.method === 'HEAD') return res.set('Accept-Ranges', 'bytes').type(mediaType(url)).end();
+  if (req.method === 'HEAD') return res.set('Accept-Ranges', 'bytes').type(mediaType(url, null, referer)).end();
   nextEp.onSegment(url, prefetchIO);
   if (!req.headers.range) {
     const pronto = await prefetch.takeMedia(url);
     if (pronto) {
       res.set('Accept-Ranges', 'bytes');
-      res.set('Content-Type', mediaType(url, pronto.type));
+      res.set('Content-Type', mediaType(url, pronto.type, referer));
       res.set('Content-Length', String(pronto.data.length));
       return res.end(pronto.data);
     }
