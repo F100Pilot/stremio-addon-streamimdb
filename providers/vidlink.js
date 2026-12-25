@@ -1,6 +1,6 @@
 'use strict';
 // Vidlink (vidlink.pro): API que devolve um manifesto DASH.
-const { web } = require('../net');
+const { web, hedged } = require('../net');
 const { UA } = require('../config');
 const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
@@ -56,9 +56,9 @@ function vidlinkHlsUrl(m3u8Url, headers) {
 // → /health: que resoluções dá, e em que passo ficou cada procura (sem títulos, nem
 // texto vindo de fora: só códigos).
 const vidStats = { alturas: {}, ultima: null, passos: {}, recentes: [] };
-function anota(passo, t0) {
+function anota({ passo, tentativas = 1 }, t0) {
   vidStats.passos[passo] = (vidStats.passos[passo] || 0) + 1;
-  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, ms: Date.now() - t0 });
+  vidStats.recentes.unshift({ at: new Date().toISOString(), passo, tentativas, ms: Date.now() - t0 });
   vidStats.recentes.length = Math.min(vidStats.recentes.length, 20);
 }
 
@@ -99,10 +99,11 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
   let onde = 'enc-dec';
   try {
     // Passo 1: encriptar o TMDB id
-    const enc = await web.get(
+    // (às vezes não responde: ao fim de 3 s faz-se outro pedido em paralelo)
+    const enc = await hedged(signal => web.get(
       `https://enc-dec.app/api/enc-vidlink?text=${encodeURIComponent(String(tmdbId))}`,
-      { timeout: 15000, validateStatus: s => s < 500 },
-    );
+      { timeout: 15000, validateStatus: s => s < 500, signal },
+    ), 3000, 2);
     const encoded = enc.data && enc.data.result;
     if (!encoded) { diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`; console.log('[dc:vidlink] encriptação sem resultado'); return null; }
 
@@ -118,13 +119,16 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
       ? `${VIDLINK_REF}/tv/${tmdbId}/${season}/${episode}`
       : `${VIDLINK_REF}/movie/${tmdbId}`;
     onde = 'API';
-    const res = await web.get(apiUrl, {
+    const ask = () => web.get(apiUrl, {
       headers: { 'User-Agent': UA, Referer: pageRef, 'x-playback-environment': process.env.VIDLINK_PLAYBACK_ENV || 'dash-hevc' },
       // A API do Vidlink chega a passar dos 15s. A lista não espera por ela
       // (ver VIDLINK_SOFT_MS): isto só limita o trabalho em segundo plano, cujo
       // resultado fica guardado para a próxima abertura do título.
       timeout: parseInt(process.env.VIDLINK_TIMEOUT_MS, 10) || 30000, validateStatus: s => s < 500,
     });
+    // Um 504 ou uma resposta sem vídeo são muitas vezes passageiros: insiste-se uma vez.
+    let res = await ask().catch(e => { if (e.response?.status !== 504) throw e; });
+    if (!res || (res.status === 200 && !res.data?.stream)) { diag.tentativas = 2; res = await ask(); }
     const stream = res.data && res.data.stream;
     if (!stream) diag.passo = `API ${res.status}${res.status === 200 ? ' sem stream' : ''}`;
     const best = stream ? await bestVidlink(stream, diag) : null;
@@ -157,7 +161,7 @@ module.exports = {
   async resolve(t) {
     const t0 = Date.now(), diag = {};
     const r = await tryVidlink(t.tmdbId, t.type, t.season, t.episode, diag);
-    anota(diag.passo, t0);
+    anota(diag, t0);
     return r;
   },
   check,
