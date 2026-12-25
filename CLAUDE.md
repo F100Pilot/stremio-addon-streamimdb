@@ -96,8 +96,9 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
   directo para o leitor, com o IP de quem vê. A CDN dela deixa às vezes uma playlist
   pendurada 10-17 s e responde logo ao pedido seguinte — é para isso que existe o `hedged`.
   Também recusa segmentos com 429: espera-se (`pauses429`, ou o `Retry-After`) e repete-se.
-- Têm espera máxima como o Vidlink (`VIDROCK_SOFT_MS`, `VIDNEST_SOFT_MS`): sem ela, uma
-  destas lenta segurava a lista inteira.
+- Têm espera máxima (`VIDROCK_SOFT_MS`, `VIDNEST_SOFT_MS`), senão uma lenta segurava a lista.
+  Mas só aparecem **confirmadas** (`confirmed`), nunca como `⏳`: em 25/12/2026 isso encheu a
+  lista de entradas sem vídeo, que davam 502.
 
 ### Internet Archive
 API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong
@@ -230,7 +231,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDLINK_SOFT_MS` / `VIDLINK_TIMEOUT_MS` | `2000` / `30000` |
 | `VIDLINK_PROXY` / `VIDLINK_PLAYBACK_ENV` | ver `providers/vidlink.js` |
 | `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
-| `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `2000` |
+| `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |

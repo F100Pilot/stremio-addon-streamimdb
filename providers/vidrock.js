@@ -98,7 +98,8 @@ module.exports = {
   formats: ['hls'],
   referer: REF,
   segmentType: 'video/MP2T',   // a CDN diz audio/ogg, video/webm, video/mp4… e é sempre TS
-  softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 2000,
+  softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 6000,
+  confirmed: true,
   resolve: t => tryVidrock(t),
   check,
   decryptUrl,

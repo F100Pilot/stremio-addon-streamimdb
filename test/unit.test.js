@@ -263,16 +263,35 @@ test('VidNest: decide pelo conteúdo, nunca entrega um MP4 directo, e não segur
   process.env.MAX_STREAM_HEIGHT = '1080';
   try { assert.match((await titulos('tt50')).join(), /1080p/); } finally { delete process.env.MAX_STREAM_HEIGHT; }
 
-  demora = 4000; const t0 = Date.now();
-  const lista = await titulos('tt51');
-  assert.ok(Date.now() - t0 < 3500, 'a lista não espera pela fonte lenta');
-  assert.match(lista[0], /⏳ · VidNest · 🔊 EN\*/);
+  // Lenta demais: fica de fora (nunca uma entrada ⏳ que pode não ter vídeo) e aparece
+  // quando a lista se pede de novo.
+  assert.equal(vn.softMs, 6000); assert.equal(d.get('VidRock').softMs, 6000);
+  vn.softMs = 1000; demora = 2500; const t0 = Date.now();
+  const nomes = async id => (await d.fetchSources(id, 'movie')).filter(x => x.source === 'VidNest').map(x => x.quality);
+  assert.deepEqual(await nomes('tt51'), []);
+  assert.ok(Date.now() - t0 < 2300, 'a lista não espera mais do que softMs');
+  await new Promise(r => setTimeout(r, 2000));
+  assert.deepEqual(await nomes('tt51'), ['4K'], 'a procura continuou em segundo plano');
 
   // Sem nenhuma rápida, basta a primeira lenta que traga o título.
   const vix = d.get('VixSrc'), r = vix.resolve; vix.resolve = async () => null;
   const t1 = Date.now(); assert.ok((await d.fetchSources('tt52', 'movie')).some(x => x.source === 'Vidlink' && x.url));
   assert.ok(Date.now() - t1 < 3500);
-  vix.resolve = r; web.get = antes;
+  vix.resolve = r; vn.softMs = 6000; web.get = antes;
+});
+
+test('play: uma procura que falhou há pouco repete-se, sem martelar a fonte', async () => {
+  const d = require('../providers'), vn = d.get('VidNest'), antes = vn.resolve, agora = Date.now;
+  let n = 0, bom = false, salto = 0;
+  vn.resolve = async () => { n++; return bom ? [{ url: 'https://x/ok.m3u8' }] : null; };
+  Date.now = () => agora() + salto;
+  try {
+    assert.equal(await d.renewSource('tt60', 'VidNest'), null); assert.equal(n, 1);
+    assert.equal(await d.renewSource('tt60', 'VidNest'), null); assert.equal(n, 1, 'o leitor repete em rajada: uma só procura');
+    bom = true; salto = 6000;
+    assert.equal((await d.renewSource('tt60', 'VidNest')).url, 'https://x/ok.m3u8'); assert.equal(n, 2);
+    salto = 12000; await d.renewSource('tt60', 'VidNest'); assert.equal(n, 2, 'o que deu certo fica guardado');
+  } finally { vn.resolve = antes; Date.now = agora; }
 });
 
 test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', async () => {

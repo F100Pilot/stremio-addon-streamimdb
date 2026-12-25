@@ -11,6 +11,7 @@
 //   check(tmdbId) → { ok, message, diag? }, para o health check
 // Opcionais:
 //   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
+//   confirmed — se não chegar a tempo fica de fora da lista, em vez de aparecer `⏳`
 //   limited  — cobre poucos títulos: aparece no /health, mas não conta para o estado
 //              do serviço nem para os alertas
 //   referer  — o da entrada `⏳` de uma fonte lenta
@@ -69,7 +70,7 @@ function search(id, source, tmdb, ttl) {
     e = { until: Date.now() + ttl };
     e.p = resolve(get(source), { ...titleOf(tmdb), imdbId, type: season ? 'series' : 'movie', season, episode })
       .then(r => (r && r[0]) || null)
-      .then(r => { if (!r) e.until = Math.min(e.until, Date.now() + 60 * 1000); return r; });
+      .then(r => { if (!r) { e.failedAt = Date.now(); e.until = Math.min(e.until, e.failedAt + 60 * 1000); } return r; });
     searches.set(key, e);
   }
   return e.p;
@@ -80,8 +81,8 @@ function search(id, source, tmdb, ttl) {
 //
 // Não se segura a lista pelas lentas: depois de uma rápida responder espera-se no
 // máximo `softMs`. A que não chegar aparece na mesma, por resolver (`pending`), e é o
-// play que espera pela procura já a decorrer. Só falta na lista quando respondeu que
-// não tem o título.
+// play que espera pela procura já a decorrer. As `confirmed` não: uma entrada que
+// afinal não tem vídeo dá erro a quem a abre. Aparecem na lista seguinte.
 async function fetchSources(imdbId, type, season, episode) {
   const tmdb = await convertImdbToTmdb(imdbId);
   if (!tmdb) { console.log('[fontes] falha ao converter IMDb → TMDB (TMDB_API_KEY?)'); return null; }
@@ -111,6 +112,7 @@ async function fetchSources(imdbId, type, season, episode) {
   const streams = usadas.flatMap(p => {
     if (found.has(p.name)) return found.get(p.name).map(s => ({ ...s, source: p.name }));
     partial = true;
+    if (p.confirmed) return [];
     return [{ url: '', kind: p.formats[0], quality: '⏳', referer: p.referer, pending: true, source: p.name }];
   });
 
@@ -127,6 +129,10 @@ async function renewSource(id, source, badUrl) {
   if (!m || !registry.has(source)) return null;
   const tmdb = await convertImdbToTmdb(m[1]).catch(() => null);
   if (!tmdb) return null;
+  // Um falhanço pode ter sido passageiro: quem carrega no play merece outra tentativa.
+  // Os 5 s são porque os leitores repetem o pedido em rajada.
+  const antes = searches.get(`${id}|${source}`);
+  if (antes?.failedAt && Date.now() - antes.failedAt > 5000) searches.delete(`${id}|${source}`);
   const r = await search(id, source, tmdb, 60 * 1000);
   if (!r || r.url !== badUrl) return r;
   searches.delete(`${id}|${source}`);   // o que estava guardado é o próprio que falhou
