@@ -23,6 +23,11 @@ const VIDROCK_HEADERS = {
 };
 const TIMEOUT = parseInt(process.env.VIDROCK_TIMEOUT_MS, 10) || 15000;
 
+// Só o host de um URL, para o diagnóstico (nunca a query, que pode levar tokens).
+const hostOf = u => { try { return new URL(u).host; } catch { return null; } };
+// Um URL que começa por https?:// é endereço em claro; senão parece um blob cifrado.
+const looksPlain = u => /^https?:\/\//i.test(String(u || ''));
+
 // A cifra usa uma chave pública de 32 bytes e IV = primeiros 16 bytes da chave.
 const PASSPHRASE = 'x7k9mPqT2rWvY8zA5bC3nF6hJ2lK4mN9';
 
@@ -66,7 +71,7 @@ async function readManifest(url) {
   } catch { return { ok: false, status: 'erro', h: 0, body: '' }; }
 }
 
-async function tryVidrock(tmdbId, type, season, episode) {
+async function tryVidrock(tmdbId, type, season, episode, diag) {
   try {
     const itemId = type === 'series' ? `${tmdbId}_${season}_${episode}` : String(tmdbId);
     const encrypted = encryptId(itemId);
@@ -75,6 +80,17 @@ async function tryVidrock(tmdbId, type, season, episode) {
     const res = await web.get(apiUrl, {
       headers: VIDROCK_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
     });
+    if (diag) {
+      diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
+      if (res.data && typeof res.data === 'object') {
+        diag.api.keys = Object.keys(res.data).slice(0, 12);
+        // Para cada lane: tem url? parece em claro ou blob cifrado? (host só)
+        diag.api.lanes = Object.entries(res.data).slice(0, 8).map(([k, v]) => ({
+          lane: k, temUrl: !!(v && v.url), claro: v && v.url ? looksPlain(v.url) : null,
+          host: v && v.url && looksPlain(v.url) ? hostOf(v.url) : null,
+        }));
+      }
+    }
     if (res.status !== 200 || !res.data || typeof res.data !== 'object') {
       console.log(`[dc:vidrock] API ${res.status}`);
       return null;
@@ -117,7 +133,7 @@ async function tryVidrock(tmdbId, type, season, episode) {
       }
     }
 
-    if (!best) { console.log('[dc:vidrock] nenhum stream acessível'); return null; }
+    if (!best) { if (diag) diag.semAcessivel = true; console.log('[dc:vidrock] nenhum stream acessível'); return null; }
 
     const quality = best.h ? heightLabel(best.h) : 'Auto';
     const kind = best.url.includes('.mpd') ? 'dash' : 'hls';
@@ -125,6 +141,7 @@ async function tryVidrock(tmdbId, type, season, episode) {
     // Legendas
     const subs = await fetchSubtitles(tmdbId, type, season, episode);
 
+    if (diag) diag.ok = true;
     console.log(`[dc:vidrock] ✓ ${kind} ${quality}: ${best.url.substring(0, 70)}...`);
     return [{
       url: best.url,
@@ -134,14 +151,16 @@ async function tryVidrock(tmdbId, type, season, episode) {
       subtitles: subs.map(s => ({ ...s, referer: VIDROCK_REF })),
     }];
   } catch (e) {
+    if (diag) diag.erro = e.code || e.message;
     console.log(`[dc:vidrock] erro: ${e.message}`);
     return null;
   }
 }
 
 async function check(tmdbId) {
-  const ok = !!(await tryVidrock(tmdbId, 'movie', null, null))?.length;
-  return { ok, message: ok ? 'VidRock OK' : 'VidRock: sem stream na resposta' };
+  const diag = { at: new Date().toISOString(), ok: false };
+  const ok = !!(await tryVidrock(tmdbId, 'movie', null, null, diag))?.length;
+  return { ok, message: ok ? 'VidRock OK' : 'VidRock: sem stream na resposta', diag };
 }
 
 module.exports = {

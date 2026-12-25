@@ -41,15 +41,22 @@ function decodeVN(data) {
   return Buffer.from(bytes).toString('utf8');
 }
 
-async function vnFetch(url) {
+async function vnFetch(url, diag) {
   const res = await web.get(url, {
     headers: VN_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
   });
+  if (diag) diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
   if (res.status !== 200 || !res.data) return null;
   const raw = res.data;
+  if (diag && raw && typeof raw === 'object') diag.api.topo = Object.keys(raw).slice(0, 12);
   if (raw.encrypted && raw.data) {
-    try { return JSON.parse(decodeVN(raw.data)); } catch { return null; }
+    try {
+      const dec = JSON.parse(decodeVN(raw.data));
+      if (diag) diag.decode = { cifrado: true, ok: true, keys: dec && typeof dec === 'object' ? Object.keys(dec).slice(0, 12) : null };
+      return dec;
+    } catch (e) { if (diag) diag.decode = { cifrado: true, ok: false, erro: e.message }; return null; }
   }
+  if (diag) diag.decode = { cifrado: false, keys: raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 12) : null };
   return raw;
 }
 
@@ -88,14 +95,15 @@ function extractSources(data) {
   return out;
 }
 
-async function tryVidnest(tmdbId, type, season, episode) {
+async function tryVidnest(tmdbId, type, season, episode, diag) {
   try {
     const apiUrl = type === 'series'
       ? `${VN_BASE}/moviebox/tv/${tmdbId}/${season}/${episode}`
       : `${VN_BASE}/moviebox/movie/${tmdbId}`;
 
-    const data = await vnFetch(apiUrl);
+    const data = await vnFetch(apiUrl, diag);
     const sources = extractSources(data);
+    if (diag) diag.sourceCount = sources.length;
     if (!sources.length) { console.log('[dc:vidnest] sem sources na resposta'); return null; }
 
     // Escolher o melhor: prefere HLS sobre MP4, e qualidade mais alta.
@@ -122,6 +130,7 @@ async function tryVidnest(tmdbId, type, season, episode) {
       } catch { /* fica com a qualidade do campo */ }
     }
 
+    if (diag) diag.ok = true;
     console.log(`[dc:vidnest] ✓ ${best.kind} ${quality}: ${best.url.substring(0, 70)}...`);
     return [{
       url: best.url,
@@ -131,14 +140,16 @@ async function tryVidnest(tmdbId, type, season, episode) {
       subtitles: (best.subtitles || []).map(s => ({ ...s, referer: VN_REF + '/' })),
     }];
   } catch (e) {
+    if (diag) diag.erro = e.code || e.message;
     console.log(`[dc:vidnest] erro: ${e.message}`);
     return null;
   }
 }
 
 async function check(tmdbId) {
-  const ok = !!(await tryVidnest(tmdbId, 'movie', null, null))?.length;
-  return { ok, message: ok ? 'VidNest OK' : 'VidNest: sem stream na resposta' };
+  const diag = { at: new Date().toISOString(), ok: false };
+  const ok = !!(await tryVidnest(tmdbId, 'movie', null, null, diag))?.length;
+  return { ok, message: ok ? 'VidNest OK' : 'VidNest: sem stream na resposta', diag };
 }
 
 module.exports = {

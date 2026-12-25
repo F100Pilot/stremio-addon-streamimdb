@@ -23,6 +23,9 @@ const ENC_DEC_API = 'https://enc-dec.app/api';
 const SERVERS = (process.env.VIDEASY_SERVERS || 'miami,boise').split(',').map(s => s.trim()).filter(Boolean);
 const TIMEOUT = parseInt(process.env.VIDEASY_TIMEOUT_MS, 10) || 15000;
 
+// Só o host de um URL, para o diagnóstico (nunca a query, que pode levar tokens).
+const hostOf = u => { try { return new URL(u).host; } catch { return null; } };
+
 function parseSources(data) {
   if (!data) return [];
   const out = [];
@@ -45,13 +48,14 @@ function parseSources(data) {
   return out;
 }
 
-async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
+async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId, diag) {
   try {
     // Passo 1: obter o seed
     const seedRes = await web.get(`https://api.wecollege.net/seed?mediaId=${tmdbId}`, {
       headers: VIDEASY_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
     });
     const seed = seedRes.data && seedRes.data.seed;
+    if (diag) diag.seed = { status: seedRes.status, hasSeed: !!seed };
     if (!seed) { console.log('[dc:videasy] sem seed'); return null; }
 
     // Passo 2: pedir fontes encriptadas a um servidor
@@ -61,7 +65,10 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
       : `title=${encTitle}&mediaType=movie&year=${year || ''}&tmdbId=${tmdbId}&imdbId=${imdbId}&enc=2&seed=${seed}`;
 
     let decrypted = null;
+    if (diag) diag.servers = [];
     for (const server of SERVERS) {
+      const passo = diag ? { server } : null;
+      if (passo) diag.servers.push(passo);
       try {
         const url = `https://api.wecollege.net/${server}/sources?${qs}`;
         const encRes = await web.get(url, {
@@ -69,6 +76,7 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
           transformResponse: x => x, validateStatus: s => s < 500,
         });
         const encText = typeof encRes.data === 'string' ? encRes.data : '';
+        if (passo) { passo.sourcesStatus = encRes.status; passo.ct = encRes.headers?.['content-type']; passo.encLen = encText.length; }
         if (!encText || encRes.status !== 200) continue;
 
         // Passo 3: desencriptar via enc-dec.app
@@ -76,11 +84,13 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
           text: encText, id: String(tmdbId), seed,
         }, { headers: VIDEASY_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
 
+        // `status` é o campo que o enc-dec.app devolve (não contém segredos).
+        if (passo) { passo.decHttp = decRes.status; passo.decStatus = decRes.data && decRes.data.status; passo.hasResult = !!(decRes.data && decRes.data.result); }
         if (decRes.data && decRes.data.status === 200 && decRes.data.result) {
           decrypted = decRes.data.result;
           break;
         }
-      } catch (e) { console.log(`[dc:videasy] servidor ${server}: ${e.message}`); }
+      } catch (e) { if (passo) passo.erro = e.code || e.message; console.log(`[dc:videasy] servidor ${server}: ${e.message}`); }
     }
 
     if (!decrypted) { console.log('[dc:videasy] sem dados de nenhum servidor'); return null; }
@@ -92,6 +102,7 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
     }
 
     const streams = parseSources(parsed);
+    if (diag) diag.parsed = { tipo: typeof decrypted, keys: parsed && typeof parsed === 'object' ? Object.keys(parsed).slice(0, 12) : null, streamCount: streams.length };
     if (!streams.length) { console.log('[dc:videasy] resposta sem streams válidos'); return null; }
 
     // Escolher o melhor stream: prefere HLS com qualidade mais alta.
@@ -116,6 +127,7 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
       }
     } catch { /* fica com a qualidade do campo */ }
 
+    if (diag) diag.ok = true;
     console.log(`[dc:videasy] ✓ ${best.kind} ${quality || 'Auto'}: ${best.url.substring(0, 70)}...`);
     return [{
       url: best.url,
@@ -125,14 +137,16 @@ async function tryVideasy(tmdbId, type, season, episode, title, year, imdbId) {
       subtitles: (best.subtitles || []).map(s => ({ ...s, referer: VIDEASY_REF + '/' })),
     }];
   } catch (e) {
+    if (diag) diag.erro = e.code || e.message;
     console.log(`[dc:videasy] erro: ${e.message}`);
     return null;
   }
 }
 
 async function check(tmdbId) {
-  const ok = !!(await tryVideasy(tmdbId, 'movie', null, null, 'The Shawshank Redemption', '1994', 'tt0111161'))?.length;
-  return { ok, message: ok ? 'Videasy OK' : 'Videasy: sem stream na resposta' };
+  const diag = { at: new Date().toISOString(), ok: false };
+  const ok = !!(await tryVideasy(tmdbId, 'movie', null, null, 'The Shawshank Redemption', '1994', 'tt0111161', diag))?.length;
+  return { ok, message: ok ? 'Videasy OK' : 'Videasy: sem stream na resposta', diag };
 }
 
 module.exports = {
