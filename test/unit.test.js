@@ -37,7 +37,7 @@ test('VixSrc: pede como o leitor do site e acha outra forma se der 403', async (
     if (url.includes('wecollege.net/seed')) return { status: 200, data: { seed: 'abc' } };
     if (url.includes('wecollege.net/') && url.includes('/sources')) return { status: 200, data: 'ENCRYPTED_DATA' };
     // VidRock
-    if (url.includes('vidrock.net/api/')) return { status: 200, data: { s1: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English' } } };
+    if (url.includes('vidrock.net/api/')) return { status: 200, data: { Atlas: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English', flag: 'us', type: 'sub' } } };
     if (url.includes('hls.vdrk.test/')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
     if (url.includes('sub.vdrk.site')) return { status: 200, data: [{ file: 'https://sub.vdrk.site/en.vtt', label: 'English' }] };
     // VidNest
@@ -189,13 +189,13 @@ test('Videasy: seed + encriptação + desencriptação → HLS', async () => {
   web.get = antes; web.post = antesPost;
 });
 
-test('VidRock: encriptação AES-CBC + API + legendas', async () => {
+test('VidRock: id em claro + API + legendas', async () => {
   const d = require('../providers'), antes = web.get;
   const vidrock = d.get('VidRock');
   web.get = async (u, o) => {
     if (u.includes('vidrock.net/api/')) {
-      assert.match(u, /\/api\/(movie|tv)\//);
-      return { status: 200, data: { s1: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English' } } };
+      assert.match(u, /\/api\/movie\/11\b|\/api\/tv\/11\/1\/2/);
+      return { status: 200, data: { Atlas: { url: 'https://hls.vdrk.test/master.m3u8', language: 'English', flag: 'us', type: 'sub' } } };
     }
     if (u.includes('hls.vdrk.test/')) return { status: 200, data: '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\nv\n' };
     if (u.includes('sub.vdrk.site')) return { status: 200, data: [{ file: 'https://sub.vdrk.site/en.vtt', label: 'English' }, { file: 'https://sub.vdrk.site/pt.vtt', label: 'Portuguese' }] };
@@ -209,6 +209,27 @@ test('VidRock: encriptação AES-CBC + API + legendas', async () => {
   web.get = async () => ({ status: 404, data: null });
   assert.equal(await vidrock.resolve({ tmdbId: 11, type: 'movie' }), null);
   web.get = antes;
+});
+
+test('VidRock: desencriptação AES-256-GCM', () => {
+  const crypto = require('crypto');
+  const { decryptUrl } = require('../providers/vidrock');
+  const keyHex = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6';
+  const key = Buffer.from(keyHex, 'hex');
+  const plainUrl = 'https://cdn.example.com/stream/master.m3u8';
+  const iv = crypto.randomBytes(12);
+  const enc = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([enc.update(plainUrl, 'utf8'), enc.final()]);
+  const tag = enc.getAuthTag();
+  const blob = Buffer.concat([iv, ct, tag]).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const saved = process.env.VIDROCK_KEY;
+  process.env.VIDROCK_KEY = keyHex;
+  try {
+    assert.equal(decryptUrl(blob), plainUrl);
+    assert.equal(decryptUrl('curto'), null);
+    process.env.VIDROCK_KEY = 'ff'.repeat(32);
+    assert.equal(decryptUrl(blob), null);
+  } finally { if (saved) process.env.VIDROCK_KEY = saved; else delete process.env.VIDROCK_KEY; }
 });
 
 test('VidNest: base64 próprio + dois formatos de resposta', async () => {

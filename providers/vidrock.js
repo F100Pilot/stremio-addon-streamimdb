@@ -1,15 +1,18 @@
 'use strict';
-// VidRock (vidrock.net): TMDB id encriptado com AES-CBC → API → HLS.
+// VidRock (vidrock.net): TMDB id em claro → API → lanes cifradas (AES-256-GCM) → HLS.
 //
-// O id do TMDB (ou tmdbId_season_episode para séries) é encriptado com AES-256-CBC
-// e enviado à API em base64url. A resposta traz vários streams por língua, cada um
-// com um master HLS. As legendas vêm de sub.vdrk.site.
+// A API recebe o id do TMDB em claro:
+//   /api/movie/{tmdbId}             — filmes
+//   /api/tv/{tmdbId}/{s}/{e}        — séries
+// Cada lane na resposta traz um `url` cifrado em AES-256-GCM, codificado em base64url:
+//   base64url( iv(12) ‖ ciphertext ‖ tag(16) )
+// A chave vem do bundle JS do vidrock.net e entra por VIDROCK_KEY no .env (hex, 64 chars).
 const crypto = require('crypto');
 const { web } = require('../net');
 const { UA } = require('../config');
 const prefetch = require('../prefetch');
 const { normalizeLang } = require('../langs');
-const { heightLabel, detectQuality } = require('./quality');
+const { heightLabel } = require('./quality');
 
 const VIDROCK_BASE = 'https://vidrock.net/';
 const VIDROCK_REF = VIDROCK_BASE;
@@ -23,14 +26,33 @@ const VIDROCK_HEADERS = {
 };
 const TIMEOUT = parseInt(process.env.VIDROCK_TIMEOUT_MS, 10) || 15000;
 
-// Só o host de um URL, para o diagnóstico (nunca a query, que pode levar tokens).
+// Chave AES-256-GCM: 32 bytes, em hex no .env.
+function getKey() {
+  const hex = process.env.VIDROCK_KEY;
+  if (!hex) return null;
+  const buf = Buffer.from(hex, 'hex');
+  return buf.length === 32 ? buf : null;
+}
+
+// Desencripta um blob AES-256-GCM: base64url( iv(12) ‖ ciphertext ‖ tag(16) ).
+function decryptUrl(blob) {
+  const key = getKey();
+  if (!key) return null;
+  try {
+    const raw = Buffer.from(blob.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    if (raw.length < 29) return null;
+    const iv = raw.subarray(0, 12);
+    const tag = raw.subarray(raw.length - 16);
+    const ct = raw.subarray(12, raw.length - 16);
+    const dec = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    dec.setAuthTag(tag);
+    return Buffer.concat([dec.update(ct), dec.final()]).toString('utf8');
+  } catch { return null; }
+}
+
 const hostOf = u => { try { return new URL(u).host; } catch { return null; } };
-// Um URL que começa por https?:// é endereço em claro; senão parece um blob cifrado.
 const looksPlain = u => /^https?:\/\//i.test(String(u || ''));
 
-// Diagnóstico de uma lane: nomes dos campos e, do campo que parece um
-// endereço, se vem em claro (host) ou como blob cifrado (só o comprimento).
-// Nunca devolve valores — só nomes, host e tamanhos.
 function laneShape(lane, nome) {
   if (!lane || typeof lane !== 'object') return { lane: nome, tipo: typeof lane };
   const campos = Object.keys(lane).slice(0, 12);
@@ -41,17 +63,6 @@ function laneShape(lane, nome) {
     if (/^[A-Za-z0-9\-_+/=]+$/.test(v)) { out.campoBlob = k; out.claro = false; out.blobLen = v.length; }
   }
   return out;
-}
-
-// A cifra usa uma chave pública de 32 bytes e IV = primeiros 16 bytes da chave.
-const PASSPHRASE = 'x7k9mPqT2rWvY8zA5bC3nF6hJ2lK4mN9';
-
-function encryptId(itemId) {
-  const key = Buffer.from(PASSPHRASE, 'utf8');
-  const iv = Buffer.from(PASSPHRASE.substring(0, 16), 'utf8');
-  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
-  const enc = Buffer.concat([cipher.update(itemId, 'utf8'), cipher.final()]);
-  return enc.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 async function fetchSubtitles(tmdbId, type, season, episode) {
@@ -76,30 +87,32 @@ async function readManifest(url) {
       timeout: 8000, responseType: 'text', transformResponse: x => x, validateStatus: () => true,
     });
     const body = String(res.data || '');
-    if (res.status !== 200) return { ok: false, status: res.status, h: 0, body: '' };
+    if (res.status !== 200) return { ok: false, status: res.status, h: 0 };
     if (body.includes('#EXTM3U') || body.includes('<MPD')) {
       const h = Math.max(0, ...[...body.matchAll(/\bheight="(\d+)"|RESOLUTION=\d+x(\d+)/gi)].map(x => +(x[1] || x[2])));
       prefetch.putManifest(url, body, res.request?.res?.responseUrl, 5 * 60 * 1000);
-      return { ok: true, status: 200, h, body };
+      return { ok: true, status: 200, h };
     }
-    return { ok: false, status: res.status, h: 0, body: '' };
-  } catch { return { ok: false, status: 'erro', h: 0, body: '' }; }
+    return { ok: false, status: res.status, h: 0 };
+  } catch { return { ok: false, status: 'erro', h: 0 }; }
 }
 
 async function tryVidrock(tmdbId, type, season, episode, diag) {
   try {
-    const itemId = type === 'series' ? `${tmdbId}_${season}_${episode}` : String(tmdbId);
-    const encrypted = encryptId(itemId);
-    const apiUrl = `${VIDROCK_BASE}api/${type === 'series' ? 'tv' : 'movie'}/${encrypted}`;
+    const apiUrl = type === 'series'
+      ? `${VIDROCK_BASE}api/tv/${tmdbId}/${season}/${episode}`
+      : `${VIDROCK_BASE}api/movie/${tmdbId}`;
 
     const res = await web.get(apiUrl, {
       headers: VIDROCK_HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500,
     });
+
+    const hasKey = !!getKey();
     if (diag) {
       diag.api = { status: res.status, ct: res.headers?.['content-type'], tipo: typeof res.data };
+      diag.temChave = hasKey;
       if (res.data && typeof res.data === 'object') {
         diag.api.keys = Object.keys(res.data).slice(0, 12);
-        // Forma de cada lane: nomes dos campos e onde está o endereço (sem valores).
         diag.api.lanes = Object.entries(res.data).slice(0, 8).map(([k, v]) => laneShape(v, k));
       }
     }
@@ -108,15 +121,33 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
       return null;
     }
 
-    const entries = Object.values(res.data).filter(e => e && e.url);
-    if (!entries.length) { console.log('[dc:vidrock] sem streams na resposta'); return null; }
+    const entries = [];
+    let cifradas = 0;
+    for (const [nome, lane] of Object.entries(res.data)) {
+      if (!lane || typeof lane !== 'object' || !lane.url) continue;
+      let url = lane.url;
+      if (looksPlain(url)) {
+        entries.push({ url, language: lane.language, name: nome });
+      } else {
+        cifradas++;
+        const dec = decryptUrl(url);
+        if (dec && looksPlain(dec)) {
+          entries.push({ url: dec, language: lane.language, name: nome });
+        }
+      }
+    }
 
-    // Cada entrada pode ser um master directo ou apontar para hls2.vdrk.site
-    // com uma lista de CDNs e resoluções.
+    if (!entries.length) {
+      const nota = cifradas > 0 && !hasKey
+        ? 'lanes cifradas, falta VIDROCK_KEY no .env'
+        : cifradas > 0 ? 'desencriptação falhou (chave errada?)' : 'sem URL nas lanes';
+      if (diag) { diag.lanesComUrl = cifradas; diag.nota = nota; }
+      console.log(`[dc:vidrock] sem streams: ${nota}`);
+      return null;
+    }
+
     let best = null;
     for (const entry of entries) {
-      if (!entry.url) continue;
-
       if (entry.url.includes('hls2.vdrk.site')) {
         try {
           const cdnRes = await web.get(entry.url, {
@@ -137,7 +168,6 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
         continue;
       }
 
-      // Stream directo
       const info = await readManifest(entry.url);
       if (info.ok) {
         const h = info.h || 0;
@@ -149,12 +179,10 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
 
     const quality = best.h ? heightLabel(best.h) : 'Auto';
     const kind = best.url.includes('.mpd') ? 'dash' : 'hls';
-
-    // Legendas
     const subs = await fetchSubtitles(tmdbId, type, season, episode);
 
     if (diag) diag.ok = true;
-    console.log(`[dc:vidrock] ✓ ${kind} ${quality}: ${best.url.substring(0, 70)}...`);
+    console.log(`[dc:vidrock] ✓ ${kind} ${quality}`);
     return [{
       url: best.url,
       kind,
@@ -172,7 +200,7 @@ async function tryVidrock(tmdbId, type, season, episode, diag) {
 async function check(tmdbId) {
   const diag = { at: new Date().toISOString(), ok: false };
   const ok = !!(await tryVidrock(tmdbId, 'movie', null, null, diag))?.length;
-  return { ok, message: ok ? 'VidRock OK' : 'VidRock: sem stream na resposta', diag };
+  return { ok, message: ok ? 'VidRock OK' : `VidRock: ${diag.nota || diag.erro || 'sem stream na resposta'}`, diag };
 }
 
 module.exports = {
@@ -181,4 +209,5 @@ module.exports = {
   formats: ['hls'],
   resolve: t => tryVidrock(t.tmdbId, t.type, t.season, t.episode),
   check,
+  decryptUrl,
 };
