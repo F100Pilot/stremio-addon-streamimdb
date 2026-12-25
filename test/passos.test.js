@@ -69,3 +69,16 @@ test('uma fonte que falhou volta a procurar-se aos 20s; a que não tem o título
     assert.equal(n.VixSrc, antes, 'todas responderam: a lista fica guardada');
   } finally { Date.now = relogio; for (const [p, r] of orig) p.resolve = r; }
 });
+
+test('VidRock: legendas penduradas não seguram o vídeo; a tempo, vêm com ele', async () => {
+  let demora = 0;
+  web.get = async u => {
+    if (u.includes('sub.vdrk.site')) { await new Promise(r => setTimeout(r, demora)); return { status: 200, data: [{ label: 'English', file: 'https://cdn.t/en.vtt' }] }; }
+    if (u.includes('vidrock.net/api')) { await new Promise(r => setTimeout(r, 300)); return { status: 200, data: { A: { url: 'https://cdn.t/m.m3u8' } } }; }
+    return { status: 200, data: M3U8 };
+  };
+  const mede = async () => { const t = Date.now(), [s] = await d.get('VidRock').resolve(titulo); return { n: s.subtitles.length, ms: Date.now() - t }; };
+  assert.equal((await mede()).n, 1);
+  demora = 900; let r = await mede(); assert.equal(r.n, 1, 'um pouco lentas ainda contam'); assert.ok(r.ms < 1150, `pedidas ao mesmo tempo que o vídeo: ${r.ms}ms`);
+  demora = 4000; r = await mede(); assert.equal(r.n, 0); assert.ok(r.ms < 1800, `${r.ms}ms`);
+});

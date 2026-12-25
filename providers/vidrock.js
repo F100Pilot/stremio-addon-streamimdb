@@ -23,6 +23,7 @@ const HEADERS = {
   'Origin': BASE,
 };
 const TIMEOUT = parseInt(process.env.VIDROCK_TIMEOUT_MS, 10) || 15000;
+const SUBS_WAIT = 1000;   // quanto o vídeo, já pronto, espera pelas legendas
 const DEFAULT_KEY = '7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f';
 
 const { stats, anota } = registo();
@@ -59,6 +60,7 @@ async function openLane(url) {
 // [stream]; [] se respondeu que não tem o título; null se falhou (vale a pena repetir).
 async function tryVidrock(t, diag = {}) {
   try {
+    const legendas = fetchSubtitles(t);   // em paralelo: nunca rejeita
     const res = await web.get(`${BASE}/api/${pathOf(t)}`, { headers: HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
     diag.status = res.status;
     diag.passo = `API ${res.status}`;
@@ -74,10 +76,7 @@ async function tryVidrock(t, diag = {}) {
       return lanes.length ? null : [];
     }
 
-    const [lidas, subtitles] = await Promise.all([
-      Promise.all(urls.map(u => openLane(u).catch(e => ({ status: e.code || 'erro' })))),
-      fetchSubtitles(t),
-    ]);
+    const lidas = await Promise.all(urls.map(u => openLane(u).catch(e => ({ status: e.code || 'erro' }))));
     const best = lidas.filter(l => l.url).sort((a, b) => b.h - a.h)[0];
     if (!best) {
       diag.passo = `lanes ${[...new Set(lidas.map(l => l.status))].sort().join('/')}`;
@@ -85,6 +84,11 @@ async function tryVidrock(t, diag = {}) {
       return null;
     }
     diag.passo = 'ok';
+    // O servidor das legendas fica às vezes pendurado: o vídeo não espera por ele (as
+    // externas preenchem as línguas em falta).
+    let timer;
+    const subtitles = await Promise.race([legendas, new Promise(r => { timer = setTimeout(r, SUBS_WAIT, []); })]);
+    clearTimeout(timer);
 
     const quality = best.h ? heightLabel(best.h) : 'Auto';
     console.log(`[dc:vidrock] ✓ ${quality}`);
