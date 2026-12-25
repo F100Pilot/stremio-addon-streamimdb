@@ -17,8 +17,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `archive.js`); `index.js` tem o contrato,
-  o registo e a procura em todas. Fonte nova = ficheiro novo + `register`, só com acesso
-  autorizado e documentado. O `name` vai nos endereços já entregues: nunca mudar
+  o registo e a procura em todas. Fonte nova = ficheiro novo + `register`.
+  O `name` vai nos endereços já entregues: nunca mudar
 - `hls_rewrite.js` — reescrita dos manifestos HLS e DASH
 - `prefetch.js` — no play, adianta variante, áudio, chave e 1.os segmentos
 - `next_episode.js` — nos últimos 3 min de um episódio prepara o seguinte
