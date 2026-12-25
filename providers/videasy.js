@@ -161,6 +161,7 @@ module.exports = {
   name: 'Videasy',
   types: ['movie', 'series'],
   formats: ['hls'],
+  limited: true,
   resolve: t => tryVideasy(t.tmdbId, t.type, t.season, t.episode, t.title, t.year, t.imdbId),
   check,
 };
