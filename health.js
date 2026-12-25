@@ -57,9 +57,9 @@ async function testSource(p) {
   try {
     const r = await p.check(TEST_TMDB);
     if (r.diag !== undefined) diags[`${p.name.toLowerCase()}Diag`] = r.diag;
-    return { name: p.name, ok: r.ok, message: r.message };
+    return { name: p.name, limited: p.limited, ok: r.ok, message: r.message };
   } catch (e) {
-    return { name: p.name, ok: false, message: `${p.name}: ${e.message}` };
+    return { name: p.name, limited: p.limited, ok: false, message: `${p.name}: ${e.message}` };
   }
 }
 
@@ -83,7 +83,8 @@ async function testAPI() {
     medido: lentas.length ? `lentas: ${lentasTxt}` : 'sem fontes lentas',
   };
 
-  const vivas = testes.filter(t => t.ok), mortas = testes.filter(t => !t.ok);
+  const contam = testes.filter(t => !t.limited);
+  const vivas = contam.filter(t => t.ok), mortas = contam.filter(t => !t.ok);
   const falhas = mortas.map(t => t.message).join(' | ');
   if (!vivas.length) return { ok: false, message: `todas em baixo. ${falhas}` };
 

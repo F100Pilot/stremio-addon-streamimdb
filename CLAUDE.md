@@ -5,7 +5,7 @@
 npm install
 npm test             # servidor real contra uma CDN falsa
 node server.js       # porta 7000 ou process.env.PORT
-node diag_geral.js https://<domínio>   # fontes, vídeo e legendas de 4 títulos
+node diag_geral.js https://<domínio>   # fontes, vídeo e legendas de 5 títulos
 ```
 Deploy: servidor caseiro (Proxmox, IP residencial) via PM2 + Cloudflare Tunnel.
 Reiniciar: `pm2 restart stremio-addon --update-env`
@@ -16,7 +16,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `server.js` — rotas: addon, proxy (`/hls` `/sg` `/seg` `/dash` `/dseg` `/sub`), `/health`, `/plays`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
-- `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`); `index.js` tem o contrato,
+- `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `archive.js`); `index.js` tem o contrato,
   o registo e a procura em todas. Fonte nova = ficheiro novo + `register`, só com acesso
   autorizado e documentado. O `name` vai nos endereços já entregues: nunca mudar
 - `hls_rewrite.js` — reescrita dos manifestos HLS e DASH
@@ -77,6 +77,12 @@ vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
 (`vidlink.alturas`) mostra as que tem dado — em Dez/2026, quase sempre 480p.
 É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
 aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
+
+### Internet Archive
+API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong
+1933 "domínio público"): só entram filmes com mais de 95 anos e a colecção curada
+`open-film-trust`, com a duração a bater certo com o TMDB. O MP4 vai directo para o leitor,
+sem proxy nem token. É `limited`: não conta para o estado do serviço nem para os alertas.
 
 ### Já descartadas — não voltar a testar
 Turnstile/Cloudflare: streamimdb.me, primewire/primesrc, smashystream/anyembed,

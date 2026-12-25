@@ -31,6 +31,7 @@ function capQuality(q) {
 // volta a usá-las horas ou dias depois, e assim o servidor consegue renovar um
 // endereço que já passou do prazo (ver openMaster em server.js).
 function makeVideoUrl(s, id) {
+  if (s.kind === 'file') return s.url;   // origem pública, sem Referer: não gasta o nosso upload
   const token = sign({ u: s.url, r: s.referer, i: id, f: s.source, ...(s.maxH ? { m: s.maxH } : {}) });
   return s.kind === 'dash' ? `${SERVER_BASE}/dash/${token}.mpd` : `${SERVER_BASE}/hls/${token}.m3u8`;
 }
@@ -65,7 +66,7 @@ builder.defineStreamHandler(async (args) => {
       const ALT_H = parseInt(process.env.STREAM_ALT_HEIGHT ?? '720', 10) || 0;
       const expanded = result.streams.flatMap(s => {
         const h = parseInt(s.quality, 10);
-        const capavel = ALT_H && h > ALT_H;
+        const capavel = ALT_H && h > ALT_H && s.kind !== 'file';   // um ficheiro não tem variantes
         return capavel ? [s, { ...s, quality: `${ALT_H}p`, maxH: ALT_H, alt: true }] : [s];
       });
       const streams = expanded.map(s => {

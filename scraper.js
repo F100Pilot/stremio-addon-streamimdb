@@ -23,10 +23,10 @@ async function annotateStreams(streams, originalLanguage = null) {
   await Promise.all(streams.map(async s => {
     if (!s || s.audioLangs) return;
     s.audioLangs = [];
-    // DASH (Vidlink): o manifesto vem de um proxy lento (até 20s) e o áudio vem
+    // Ficheiro MP4: não há manifesto para ler. DASH (Vidlink): o manifesto vem de um proxy lento (até 20s) e o áudio vem
     // com lang="und" — lê-lo só atrasava a lista sem dizer nada. Fica a
     // estimativa do TMDB, como nos outros streams sem língua legível.
-    if (s.kind === 'dash') {
+    if (s.kind === 'dash' || s.kind === 'file') {
       if (originalLanguage) { s.audioLangs = [originalLanguage]; s.audioInferred = true; }
       return;
     }

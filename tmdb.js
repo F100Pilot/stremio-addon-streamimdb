@@ -30,6 +30,9 @@ async function convertImdbToTmdb(imdbId) {
       // áudio vem multiplexado no vídeo, onde a língua não é legível no
       // manifesto — ver `annotateStreams` em scraper.js.
       originalLanguage: result.original_language || null,
+      title: result.title || result.name || null,
+      originalTitle: result.original_title || result.original_name || null,
+      year: parseInt(result.release_date || result.first_air_date, 10) || null,
     };
     for (const [k, e] of cache) if (Date.now() - e.ts > TTL_MS) cache.delete(k);
     cache.set(imdbId, { value, ts: Date.now() });
@@ -39,4 +42,12 @@ async function convertImdbToTmdb(imdbId) {
   }
 }
 
-module.exports = { convertImdbToTmdb };
+// Duração de um filme em minutos, ou null.
+async function movieRuntime(tmdbId) {
+  try {
+    const res = await fetch(`https://api.themoviedb.org/3/movie/${encodeURIComponent(tmdbId)}?api_key=${process.env.TMDB_API_KEY}`, { signal: AbortSignal.timeout(6000) });
+    return (await res.json())?.runtime || null;
+  } catch { return null; }
+}
+
+module.exports = { convertImdbToTmdb, movieRuntime };

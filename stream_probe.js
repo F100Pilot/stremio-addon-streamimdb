@@ -151,7 +151,8 @@ async function probeOne(s) {
 
   // DASH: o manifesto é XML e os segmentos são templates — não medido (não
   // entra nas estatísticas nem leva rótulo de lento/falhou).
-  if (s.kind === 'dash') return { klass: null, factor: null, reason: 'DASH não medido', ms: 0 };
+  // Um MP4 vai directo da origem para o leitor: não passa por este servidor.
+  if (s.kind === 'dash' || s.kind === 'file') return { klass: null, factor: null, reason: `${s.kind} não medido`, ms: 0 };
 
   const m = await getText(s.url, referer, deadline);
   if (m.status !== 200) return falha(`master ${m.status ? `HTTP ${m.status}` : (m.reason || 'sem resposta')}`);

@@ -68,8 +68,8 @@ test('fontes: contrato, e uma que rebente não leva as outras', async () => {
   // Os nomes vão dentro dos endereços já entregues ao Stremio.
   assert.deepEqual(d.all().map(p => p.name).slice(0, 2), ['VixSrc', 'Vidlink']);
   for (const p of d.all()) {
-    const r = await p.resolve({ imdbId: 'tt1', tmdbId: 11, type: p.types[0], season: 1, episode: 2 });
-    for (const s of r) { assert.match(s.url, /^https:/); assert.ok(p.formats.includes(s.kind || 'hls')); assert.ok(s.quality); }
+    const r = await p.resolve({ imdbId: 'tt1', title: 'X', year: 2020, tmdbId: 11, type: p.types[0], season: 1, episode: 2 });
+    for (const s of r || []) { assert.match(s.url, /^https:/); assert.ok(p.formats.includes(s.kind || 'hls')); assert.ok(s.quality); }
   }
   const boa = { name: 'X', types: ['movie'], formats: ['hls'], resolve: () => null, check: () => null };
   for (const [k, v] of [['name', ''], ['types', ['anime']], ['formats', []], ['resolve', null], ['check', null]]) assert.throws(() => d.register({ ...boa, [k]: v }), new RegExp(k));
@@ -78,6 +78,40 @@ test('fontes: contrato, e uma que rebente não leva as outras', async () => {
   vix.resolve = () => { throw new Error('rebentou'); };
   assert.deepEqual((await d.fetchSources('tt30', 'movie')).map(s => s.source), ['Vidlink']);
   vix.resolve = antes;
+});
+
+test('Internet Archive: só filmes livres, inteiros, por endereço directo', async () => {
+  delete require.cache[require.resolve('../providers/archive')];   // sem a lista de filmes abertos já tentada
+  const ia = require('../providers/archive'), antes = web.get, pedidos = [];
+  require('../tmdb').movieRuntime = async () => 100;
+  const f = (name, height, extra) => ({ name, height: String(height), length: '6000', size: '2000000000', format: 'h.264', ...extra });
+  let doc = { identifier: 'a', title: 'The General (1926)', year: 1926, licenseurl: 'http://creativecommons.org/publicdomain/mark/1.0/' };
+  let files = [f('x 480.mp4', 480), f('x 720.mp4', 720), f('trailer.mp4', 1080, { length: '120' }), f('x.mkv', 1080), f('pesado.mp4', 1080, { size: '20000000000' })];
+  web.get = async (u, o) => {
+    if (!u.includes('archive.org')) return antes(u, o);
+    pedidos.push(u);
+    if (u.includes('/metadata/')) return { status: 200, data: { files } };
+    return { status: 200, data: { response: { docs: String(o.params).includes('open-film-trust') ? [{ ...doc, identifier: 'livre', title: 'Sintel', year: 2010 }] : [doc] } } };
+  };
+  const t = { imdbId: 'tt1', tmdbId: 1, title: 'The General', originalTitle: 'The General', year: 1926 };
+  assert.deepEqual(await ia.resolve(t), [{ url: 'https://archive.org/download/a/x%20720.mp4', kind: 'file', quality: '720p', subtitles: [] }]);
+  assert.match((await ia.resolve({ ...t, title: 'Sintel', originalTitle: 'Sintel', year: 2010 }))[0].url, /\/livre\//);
+  const n = pedidos.length;
+  assert.equal(await ia.resolve({ ...t, title: 'King Kong', originalTitle: 'King Kong', year: 1933 }), null);
+  assert.equal(pedidos.length, n, 'um filme protegido nem chega a ser procurado');
+  const bom = doc;
+  for (const mau of [{ title: 'The Generals' }, { year: 1910 }, { licenseurl: 'http://x/' }, { 'external-identifier': 'urn:imdb:tt2' }]) { doc = { ...bom, ...mau }; assert.equal(await ia.resolve(t), null, JSON.stringify(mau)); }
+  doc = bom; files = [f('parte1.mp4', 480, { length: '3000' })]; assert.equal(await ia.resolve(t), null, 'só uma parte');
+  web.get = async () => ({ status: 429, headers: { 'retry-after': '1' } });
+  await assert.rejects(ia.resolve(t), /429/); await assert.rejects(ia.resolve(t), /em pausa/);
+  web.get = antes;
+
+  // Na lista: endereço directo, sem entrada "720p" repetida.
+  const reg = require('../providers').get('Internet Archive'), antesR = reg.resolve;
+  reg.resolve = async () => [{ url: 'https://archive.org/download/a/x.mp4', kind: 'file', quality: '1080p', subtitles: [] }];
+  const s = (await require('../addon').get('stream', 'movie', 'tt40')).streams.filter(x => /Internet Archive/.test(x.title));
+  assert.equal(s.length, 1); assert.equal(s[0].url, 'https://archive.org/download/a/x.mp4');
+  reg.resolve = antesR;
 });
 
 test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', async () => {
@@ -122,5 +156,5 @@ test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', asy
   vivo = false; for (let i = 0; i < 5; i++) await healthCheck();
   assert.equal(avisos.length, 1); assert.match(avisos[0], /Fonte em baixo/);
   vivo = true; await healthCheck(); await healthCheck();
-  assert.equal(avisos.length, 2); assert.match(avisos[1], /reposta/);
+  assert.equal(avisos.length, 2); assert.match(avisos[1], /reposta/);   // com o Internet Archive sempre em baixo
 });

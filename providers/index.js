@@ -4,18 +4,21 @@
 // Uma fonte é um ficheiro desta pasta, acrescentado a `register` aqui em baixo:
 //   name     — vai dentro dos endereços já entregues ao Stremio: NUNCA mudar
 //   types    — 'movie' e/ou 'series'
-//   formats  — 'hls' e/ou 'dash'; o 1.º é o assumido enquanto não se sabe
-//   resolve({ imdbId, tmdbId, type, season, episode })
+//   formats  — 'hls', 'dash' ou 'file' (MP4 que o leitor vai buscar directamente, sem
+//              o nosso proxy); o 1.º é o assumido enquanto não se sabe
+//   resolve({ imdbId, tmdbId, title, originalTitle, year, type, season, episode })
 //            → [{ url, quality, referer, subtitles, kind }] ou null
 //   check(tmdbId) → { ok, message, diag? }, para o health check
 // Opcionais:
 //   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
+//   limited  — cobre poucos títulos: aparece no /health, mas não conta para o estado
+//              do serviço nem para os alertas
 //   referer  — o da entrada `⏳` de uma fonte lenta
 //   deadSubs — anuncia legendas já apagadas: confirmam-se antes de as mostrar
 //   stats()  — sai no /health com o nome da fonte em minúsculas
 const { convertImdbToTmdb } = require('../tmdb');
 
-const TYPES = ['movie', 'series'], FORMATS = ['hls', 'dash'];
+const TYPES = ['movie', 'series'], FORMATS = ['hls', 'dash', 'file'];
 const registry = new Map();
 
 function register(p) {
@@ -35,6 +38,7 @@ function register(p) {
 // A ordem é a da lista.
 register(require('./vixsrc'));
 register(require('./vidlink'));
+register(require('./archive'));
 
 const all = () => [...registry.values()];
 const get = name => registry.get(name);
@@ -50,14 +54,15 @@ async function resolve(p, title) {
 // a renovação de endereços guardados. Os leitores repetem o pedido várias vezes
 // seguidas: respondem todos com a mesma procura.
 const searches = new Map();
-function search(id, source, tmdbId, ttl) {
+const titleOf = ({ id, title, originalTitle, year }) => ({ tmdbId: id, title, originalTitle, year });
+function search(id, source, tmdb, ttl) {
   const key = `${id}|${source}`;
   for (const [k, e] of searches) if (e.until < Date.now()) searches.delete(k);
   let e = searches.get(key);
   if (!e) {
     const [imdbId, season, episode] = id.split(':');
     e = { until: Date.now() + ttl };
-    e.p = resolve(get(source), { imdbId, tmdbId, type: season ? 'series' : 'movie', season, episode })
+    e.p = resolve(get(source), { ...titleOf(tmdb), imdbId, type: season ? 'series' : 'movie', season, episode })
       .then(r => (r && r[0]) || null)
       .then(r => { if (!r) e.until = Math.min(e.until, Date.now() + 60 * 1000); return r; });
     searches.set(key, e);
@@ -75,15 +80,14 @@ function search(id, source, tmdbId, ttl) {
 async function fetchSources(imdbId, type, season, episode) {
   const tmdb = await convertImdbToTmdb(imdbId);
   if (!tmdb) { console.log('[fontes] falha ao converter IMDb → TMDB (TMDB_API_KEY?)'); return null; }
-  const tmdbId = tmdb.id;
-  console.log(`[fontes] IMDb ${imdbId} → TMDB ${tmdbId}`);
+  console.log(`[fontes] IMDb ${imdbId} → TMDB ${tmdb.id}`);
 
   const id = type === 'series' ? `${imdbId}:${season}:${episode}` : imdbId;
   const usadas = all().filter(p => p.types.includes(type));
   const found = new Map();   // nome → streams; sem entrada = ainda a procurar
   const run = p => (p.softMs
-    ? search(id, p.name, tmdbId, 10 * 60 * 1000).then(r => (r ? [r] : []))
-    : resolve(p, { imdbId, tmdbId, type, season, episode })
+    ? search(id, p.name, tmdb, 10 * 60 * 1000).then(r => (r ? [r] : []))
+    : resolve(p, { ...titleOf(tmdb), imdbId, type, season, episode })
   ).then(r => { found.set(p.name, r || []); });
 
   const lentas = usadas.filter(p => p.softMs).map(p => ({ p, done: run(p) }));
@@ -113,10 +117,10 @@ async function renewSource(id, source, badUrl) {
   if (!m || !registry.has(source)) return null;
   const tmdb = await convertImdbToTmdb(m[1]).catch(() => null);
   if (!tmdb) return null;
-  const r = await search(id, source, tmdb.id, 60 * 1000);
+  const r = await search(id, source, tmdb, 60 * 1000);
   if (!r || r.url !== badUrl) return r;
   searches.delete(`${id}|${source}`);   // o que estava guardado é o próprio que falhou
-  return search(id, source, tmdb.id, 60 * 1000);
+  return search(id, source, tmdb, 60 * 1000);
 }
 
 const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => [p.name.toLowerCase(), p.stats()]));

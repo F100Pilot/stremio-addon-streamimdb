@@ -9,6 +9,7 @@ const TITULOS = [
   ['movie', 'tt15239678', 'Dune: Part Two'],
   ['series', 'tt1442437:9:3', 'Modern Family 9x3'],
   ['series', 'tt0903747:1:1', 'Breaking Bad 1x1'],
+  ['movie', 'tt0017925', 'The General (1926)'],
 ];
 const get = async (url, { timeout = 30000, bin = false } = {}) => {
   try {
@@ -20,6 +21,11 @@ const seg = s => `${(s / 1000).toFixed(1)}s`;
 
 async function testaVideo(url) {
   const t0 = Date.now();
+  if (!url.startsWith(BASE) && /\.mp4$/i.test(url)) {   // ficheiro directo
+    const r = await fetch(url, { headers: { Range: 'bytes=0-262143' }, signal: AbortSignal.timeout(30000) }).catch(e => ({ status: `ERRO ${e.name}` }));
+    r.body?.cancel();
+    return `ficheiro ${r.status} · ${r.headers?.get('content-type')} em ${seg(Date.now() - t0)}`;
+  }
   const m = await get(url);
   if (m.status !== 200) return `manifesto ${m.status}`;
   const body = String(m.data);
