@@ -105,12 +105,12 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
   lista de entradas sem vídeo, que davam 502.
 - `/health` (`vidrock`, `vidnest`): `passos` e `recentes`, como no Vidlink. Se uma falhar, a lista
   guarda-se 20 s em vez de 5 min; se responder que não tem o título (404, sem lanes), 5 min.
-- O VidRock, recusado ou sem lanes, tenta outra vez passado meio segundo ("ok à 2.ª" nos passos).
 
 ### Repetição em segundo plano
-Quando uma fonte com `softMs` (Vidlink, VidRock, VidNest) falha, `providers/index.js` repete a procura
+Quando uma fonte com `softMs` (Vidlink, VidNest) falha, `providers/index.js` repete a procura
 completa de 30 em 30 s, até 5 min, no máximo 5 títulos por fonte. O vídeo fica pronto 10 min, para o ↻.
 `/health`: `insistencias` de cada fonte. Se ela respondeu que não tem o título, não se insiste.
+O VidRock fica de fora (`insiste: false`): repetir não recuperou nenhum de 10 títulos (Dez/2026).
 
 ### Internet Archive
 API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong

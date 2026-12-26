@@ -58,8 +58,9 @@ async function openLane(url) {
 }
 
 // [stream]; [] se respondeu que não tem o título; null se falhou (vale a pena repetir).
-async function umaVez(t, diag, legendas) {
+async function tryVidrock(t, diag = {}) {
   try {
+    const legendas = fetchSubtitles(t);   // em paralelo: nunca rejeita
     const res = await web.get(`${BASE}/api/${pathOf(t)}`, { headers: HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
     diag.status = res.status;
     diag.passo = `API ${res.status}`;
@@ -99,17 +100,6 @@ async function umaVez(t, diag, legendas) {
   }
 }
 
-// Recusa muitas vezes à primeira e responde em menos de meio segundo: há tempo para outra.
-async function tryVidrock(t, diag = {}) {
-  const legendas = fetchSubtitles(t);   // em paralelo: nunca rejeita
-  const r = await umaVez(t, diag, legendas);
-  if (r?.length || !/^(lanes 4|sem lanes)/.test(diag.passo)) return r;
-  await new Promise(ok => setTimeout(ok, 500));
-  const r2 = await umaVez(t, diag, legendas);
-  if (r2?.length) diag.passo = 'ok à 2.ª';
-  return r2;
-}
-
 async function check(tmdbId) {
   const diag = { at: new Date().toISOString(), chave: process.env.VIDROCK_KEY ? '.env' : 'default' };
   diag.ok = !!(await tryVidrock({ tmdbId, type: 'movie' }, diag))?.length;
@@ -121,6 +111,7 @@ module.exports = {
   types: ['movie', 'series'],
   formats: ['hls'],
   referer: REF,
+  insiste: false,   // o que recusa continua recusado: 0 de 10 títulos recuperados (Dez/2026)
   segmentType: 'video/MP2T',   // a CDN diz audio/ogg, video/webm, video/mp4… e é sempre TS
   softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 6000,
   confirmed: true,

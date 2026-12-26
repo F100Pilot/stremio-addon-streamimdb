@@ -13,6 +13,7 @@
 // Opcionais:
 //   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
 //   confirmed — se não chegar a tempo fica de fora da lista, em vez de aparecer `⏳`
+//   insiste  — false: não repetir em segundo plano o que falhou (só com `softMs`)
 //   limited  — cobre poucos títulos: aparece no /health, mas não conta para o estado
 //              do serviço nem para os alertas
 //   referer  — o da entrada `⏳` de uma fonte lenta
@@ -85,7 +86,7 @@ const insistir = new Map();   // fonte → { ids, titulos, conseguidas }
 const insistencias = source => insistir.get(source) || insistir.set(source, { ids: new Set(), titulos: 0, conseguidas: 0 }).get(source);
 function insiste(id, source, tmdb) {
   const s = insistencias(source), key = `${id}|${source}`;
-  if (!get(source).softMs || s.ids.has(id) || s.ids.size >= INSISTE_MAX) return;
+  if (!get(source).softMs || get(source).insiste === false || s.ids.has(id) || s.ids.size >= INSISTE_MAX) return;
   s.ids.add(id); s.titulos++;
   let faltam = INSISTE_VEZES;
   const outra = () => {
@@ -165,6 +166,7 @@ async function renewSource(id, source, badUrl) {
 }
 
 const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => {
+  if (p.insiste === false) return [p.name.toLowerCase(), p.stats()];
   const { titulos, conseguidas } = insistencias(p.name);
   return [p.name.toLowerCase(), { ...p.stats(), insistencias: { titulos, conseguidas } }];
 }));

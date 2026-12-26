@@ -83,20 +83,6 @@ test('VidRock: legendas penduradas não seguram o vídeo; a tempo, vêm com ele'
   demora = 4000; r = await mede(); assert.equal(r.n, 0); assert.ok(r.ms < 1800, `${r.ms}ms`);
 });
 
-test('VidRock: recusado ou sem lanes, tenta outra vez antes de desistir', async () => {
-  let n, seq; const recusa = { status: 403, data: 'x' }, abre = { status: 200, data: M3U8 };
-  web.get = async u => {
-    if (u.includes('vidrock.net/api')) { n++; return { status: 200, data: seq[n - 1] === 'vazio' ? {} : { A: { url: 'https://cdn.t/m.m3u8' } } }; }
-    return u.includes('cdn.t') ? (seq[n - 1] === 'ok' ? abre : recusa) : { status: 404, data: '' };
-  };
-  const corre = async s => { n = 0; seq = s; const r = await d.get('VidRock').resolve(titulo); return [n, r && r.length, d.stats().vidrock.recentes[0].passo]; };
-  assert.deepEqual(await corre(['ok']), [1, 1, 'ok']);
-  assert.deepEqual(await corre(['nao', 'ok']), [2, 1, 'ok à 2.ª']);
-  assert.deepEqual(await corre(['vazio', 'ok']), [2, 1, 'ok à 2.ª']);
-  assert.deepEqual(await corre(['nao', 'nao']), [2, null, 'lanes 403']);
-  assert.deepEqual(await corre(['vazio', 'vazio']), [2, 0, 'sem lanes']);
-});
-
 test('uma fonte que falhou repete-se sozinha, até ao vídeo e com limites', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const assenta = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
@@ -106,7 +92,7 @@ test('uma fonte que falhou repete-se sozinha, até ao vídeo e com limites', asy
   const video = [{ url: 'https://c/v', kind: 'hls', quality: '720p', referer: 'https://c/', subtitles: [] }];
   const pede = (id, f) => d.renewSource(id, f, '');
   try {
-    for (const f of ['Vidlink', 'VidRock', 'VidNest']) {
+    for (const f of ['Vidlink', 'VidNest']) {
       const s = () => d.stats()[f.toLowerCase()].insistencias, antes = { ...s() };
       n[f] = 0; resposta[f] = null;
       assert.equal(await pede('tt80', f), null); await passa(); assert.equal(n[f], 2, f);
@@ -121,6 +107,6 @@ test('uma fonte que falhou repete-se sozinha, até ao vídeo e com limites', asy
       await passa(); assert.ok(n[f] > 20 && n[f] <= 25, 'no máximo 5 títulos por fonte');
       for (let i = 0; i < 14; i++) await passa();
     }
-    n.VixSrc = 0; await pede('tt83', 'VixSrc'); await passa(); assert.equal(n.VixSrc, 1, 'as rápidas não');
+    for (const f of ['VixSrc', 'VidRock']) { n[f] = 0; await pede('tt83', f); await passa(); assert.equal(n[f], 1, `${f} não`); }
   } finally { for (const [p, r] of orig) p.resolve = r; }
 });
