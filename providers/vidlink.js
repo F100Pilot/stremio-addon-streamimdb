@@ -56,7 +56,7 @@ function vidlinkHlsUrl(m3u8Url, headers) {
 
 // → /health: que resoluções dá, e em que passo ficou cada procura.
 const { stats: passos, anota } = registo();
-const vidStats = { alturas: {}, ultima: null, pedidos: {}, guardados: [], insistencias: { titulos: 0, conseguidas: 0 }, ...passos };
+const vidStats = { alturas: {}, ultima: null, pedidos: {}, ...passos };
 
 // A resposta traz um vídeo principal e, às vezes, `alternates`. Lê-se o manifesto
 // de cada um: a resolução é a verdadeira (e não "Auto"), fica o melhor, e um que a
@@ -92,62 +92,30 @@ async function bestVidlink(stream, diag) {
 }
 
 // O id vai codificado por um serviço externo, que deixa pedidos pendurados: insiste-se a
-// cada 1,5 s, até 4 vezes (`pedidos` no /health: qual ganhou). O último código de cada
-// título fica guardado: de há menos de 2 min usa-se logo; mais velho, só se o serviço
-// falhar. Não se sabe quanto duram: `guardados` no /health diz a idade e se serviu.
-const RECENTE = 2 * 60 * 1000, VELHO = 10 * 60 * 1000;
+// cada 1,5 s, até 4 vezes (`pedidos` no /health: qual ganhou). O código dura uns 2 min
+// (medido em Dez/2026: com 3 ou mais nunca serviu), por isso só se reutiliza um de há pouco.
+const RECENTE = 90 * 1000;
 const codigos = new Map();   // tmdbId → { v, at }
 
-const pedeCodigo = (id, timeout, signal) => web.get(`https://enc-dec.app/api/enc-vidlink?text=${encodeURIComponent(id)}`,
-  { timeout, validateStatus: s => s < 500, signal });
-
-function guarda(id, v) {
-  codigos.delete(id); codigos.set(id, { v, at: Date.now() });
-  if (codigos.size > 500) codigos.delete(codigos.keys().next().value);
-}
-
 async function encodeId(id, diag) {
-  const g = codigos.get(id), idade = g ? Date.now() - g.at : Infinity;
-  const usaGuardado = () => { diag.guardado = idade; return g.v; };
-  if (idade < RECENTE) return usaGuardado();
-  const fim = Date.now() + (idade < VELHO ? 3000 : 8000);
-  let n = 0, erro;
-  try {
-    const { enc, i } = await hedged(async signal => {
-      const i = ++n;
-      return { enc: await pedeCodigo(id, Math.max(1, fim - Date.now()), signal), i };
-    }, 1500, idade < VELHO ? 2 : 4);
-    if (enc.data?.result) {
-      vidStats.pedidos[i] = (vidStats.pedidos[i] || 0) + 1;
-      guarda(id, enc.data.result);
-      return enc.data.result;
-    }
-    diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`;
-  } catch (e) { erro = e; }
-  insiste(id);
-  if (g) return usaGuardado();
-  if (erro) throw erro;
-  return null;
+  for (const [k, c] of codigos) if (Date.now() - c.at > RECENTE) codigos.delete(k);
+  if (codigos.has(id)) { diag.guardado = true; return codigos.get(id).v; }
+  const fim = Date.now() + 8000;
+  let n = 0;
+  const { enc, i } = await hedged(async signal => {
+    const i = ++n;
+    const enc = await web.get(`https://enc-dec.app/api/enc-vidlink?text=${encodeURIComponent(id)}`,
+      { timeout: Math.max(1, fim - Date.now()), validateStatus: s => s < 500, signal });
+    return { enc, i };
+  }, 1500, 4);
+  const v = enc.data?.result;
+  if (!v) { diag.passo = `enc-dec ${enc.status}${enc.status === 200 ? ' sem resultado' : ''}`; return null; }
+  vidStats.pedidos[i] = (vidStats.pedidos[i] || 0) + 1;
+  codigos.set(id, { v, at: Date.now() });
+  return v;
 }
 
-// O serviço costuma voltar passado um minuto: continua-se a pedir de 30 em 30 s, até
-// 5 min, para o código estar pronto quando se reabrir o título.
-const aInsistir = new Set();
-function insiste(id) {
-  if (aInsistir.has(id) || aInsistir.size >= 10) return;
-  aInsistir.add(id); vidStats.insistencias.titulos++;
-  let faltam = 10;
-  const outra = () => {
-    const t = setTimeout(async () => {
-      const v = await pedeCodigo(id, 8000).then(r => r.data?.result, () => null);
-      if (v) { guarda(id, v); vidStats.insistencias.conseguidas++; }
-      if (v || !--faltam) aInsistir.delete(id); else outra();
-    }, 30000);
-    if (t.unref) t.unref();
-  };
-  outra();
-}
-
+// [stream]; [] se respondeu que não tem vídeo que sirva; null se falhou (vale a pena repetir).
 async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
   let onde = 'enc-dec';
   try {
@@ -179,7 +147,8 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
     const best = stream ? await bestVidlink(stream, diag) : null;
     if (!best) {
       console.log('[dc:vidlink] sem vídeo que sirva — resposta:', JSON.stringify(res.data).slice(0, 160));
-      return null;
+      // Com um código guardado a culpa pode ser dele.
+      return !diag.guardado && /^API 200|^sem playlist/.test(diag.passo) ? [] : null;
     }
     console.log(`[dc:vidlink] ✓ ${best.kind} ${best.quality}: ${best.url.substring(0, 70)}...`);
     return [{ ...best, referer: VIDLINK_REF + '/', subtitles: vidlinkCaptions(stream) }];
@@ -188,14 +157,8 @@ async function tryVidlink(tmdbId, type, season, episode, diag = {}) {
     console.log(`[dc:vidlink] erro: ${e.message}`);
     return null;
   } finally {
-    if (diag.guardado !== undefined) {
-      // Sem vídeo ou recusado: pode ter expirado. Um 504 ou uma demora não dizem nada do código.
-      const recusado = /^API (200|4)/.test(diag.passo);
-      if (recusado || !diag.passo.startsWith('API')) {
-        vidStats.guardados.unshift({ min: Math.round(diag.guardado / 60000), ok: !recusado });
-        vidStats.guardados.length = Math.min(vidStats.guardados.length, 20);
-      }
-      if (recusado) codigos.delete(String(tmdbId));
+    if (diag.guardado) {
+      if (/^API (200|4)/.test(diag.passo)) codigos.delete(String(tmdbId));   // recusado
       diag.passo += ', código guardado';
     }
   }

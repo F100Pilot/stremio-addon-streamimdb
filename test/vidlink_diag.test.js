@@ -34,7 +34,8 @@ test('Vidlink: o /health diz em que passo falhou, sem títulos nem texto de fora
     const s = vidlink.stats();
     assert.equal(s.recentes[0].passo, passo);
     assert.equal(s.passos[passo], 1);
-    assert.equal(!!r, passo.startsWith('ok'), passo);
+    assert.equal(!!r?.length, passo.startsWith('ok'), passo);
+    assert.equal(Array.isArray(r) && !r.length, /^API 200|^sem playlist/.test(passo), `${passo}: só "não tem" é []`);
   }
   const s = vidlink.stats();
   assert.doesNotMatch(JSON.stringify(s), /segredo|9876|https?:/);
@@ -60,7 +61,7 @@ test('Vidlink: segundo pedido ao enc-dec pendurado; a API não se repete', async
       return { status: 200, data: '<MPD><Representation height="480"/></MPD>' };
     };
     const r = await vidlink.resolve({ tmdbId: id++, type: 'movie' });
-    return { ok: !!r, ...n, ...vidlink.stats().recentes[0] };
+    return { ok: !!r?.length, ...n, ...vidlink.stats().recentes[0] };
   };
   const enc = () => ({ status: 200, data: { result: 'E' } });
   const vazio = () => ({ status: 200, data: {} });

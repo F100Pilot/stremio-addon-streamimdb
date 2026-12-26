@@ -7,8 +7,8 @@
 //   formats  — 'hls', 'dash' ou 'file' (MP4 que o leitor vai buscar directamente, sem
 //              o nosso proxy); o 1.º é o assumido enquanto não se sabe
 //   resolve({ imdbId, tmdbId, title, originalTitle, year, type, season, episode })
-//            → [{ url, quality, referer, subtitles, kind }] ou null. Numa `confirmed`, null é
-//              uma falha (repete-se daí a pouco) e [] é "não tem o título"
+//            → [{ url, quality, referer, subtitles, kind }] ou null. Numa fonte com `softMs`,
+//              null é uma falha (repete-se sozinha) e [] é "não tem o título"
 //   check(tmdbId) → { ok, message, diag? }, para o health check
 // Opcionais:
 //   softMs   — fonte lenta: a lista só espera isto por ela depois das rápidas
@@ -71,10 +71,33 @@ function search(id, source, tmdb, ttl) {
     e = { until: Date.now() + ttl };
     e.p = resolve(get(source), { ...titleOf(tmdb), imdbId, type: season ? 'series' : 'movie', season, episode })
       .then(r => { e.naoTem = !!r && !r.length; return (r && r[0]) || null; })
-      .then(r => { if (!r) { e.failedAt = Date.now(); e.until = Math.min(e.until, e.failedAt + (get(source).confirmed && !e.naoTem ? 15 : 60) * 1000); } return r; });
+      .then(r => { if (!r) { e.failedAt = Date.now(); e.until = Math.min(e.until, e.failedAt + (get(source).confirmed && !e.naoTem ? 15 : 60) * 1000); if (!e.naoTem) insiste(id, source, tmdb); } return r; });
     searches.set(key, e);
   }
   return e.p;
+}
+
+// Muitas falhas passam em menos de um minuto: repete-se a procura completa de 30 em 30 s,
+// até 5 min, para o vídeo estar pronto quando se reabrir a lista. Com um limite de títulos
+// por fonte, para não a sobrecarregar.
+const INSISTE_MS = 30 * 1000, INSISTE_VEZES = 10, INSISTE_MAX = 5;
+const insistir = new Map();   // fonte → { ids, titulos, conseguidas }
+const insistencias = source => insistir.get(source) || insistir.set(source, { ids: new Set(), titulos: 0, conseguidas: 0 }).get(source);
+function insiste(id, source, tmdb) {
+  const s = insistencias(source), key = `${id}|${source}`;
+  if (!get(source).softMs || s.ids.has(id) || s.ids.size >= INSISTE_MAX) return;
+  s.ids.add(id); s.titulos++;
+  let faltam = INSISTE_VEZES;
+  const outra = () => {
+    const t = setTimeout(async () => {
+      if (searches.get(key)?.failedAt) searches.delete(key);
+      const r = await search(id, source, tmdb, 10 * 60 * 1000);
+      if (r) s.conseguidas++;
+      if (r || searches.get(key)?.naoTem || !--faltam) s.ids.delete(id); else outra();
+    }, INSISTE_MS);
+    if (t.unref) t.unref();
+  };
+  outra();
 }
 
 // Procura em TODAS as fontes e devolve todas as que resolverem: cada uma traz faixas
@@ -109,8 +132,8 @@ async function fetchSources(imdbId, type, season, episode) {
   await Promise.all(lentas.map(({ p, done }) =>
     Promise.race([done, new Promise(r => { const t = setTimeout(r, p.softMs); if (t.unref) t.unref(); })])));
 
-  // Uma `confirmed` que falhou também deixa a lista incompleta: guarda-se só 20 s.
-  let partial = usadas.some(p => p.confirmed && found.has(p.name) && !found.get(p.name).length && !searches.get(`${id}|${p.name}`)?.naoTem);
+  // Uma lenta que falhou também deixa a lista incompleta: guarda-se só 20 s.
+  let partial = usadas.some(p => p.softMs && found.has(p.name) && !found.get(p.name).length && !searches.get(`${id}|${p.name}`)?.naoTem);
   const streams = usadas.flatMap(p => {
     if (found.has(p.name)) return found.get(p.name).map(s => ({ ...s, source: p.name }));
     partial = true;
@@ -141,7 +164,10 @@ async function renewSource(id, source, badUrl) {
   return search(id, source, tmdb, 60 * 1000);
 }
 
-const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => [p.name.toLowerCase(), p.stats()]));
+const stats = () => Object.fromEntries(all().filter(p => p.stats).map(p => {
+  const { titulos, conseguidas } = insistencias(p.name);
+  return [p.name.toLowerCase(), { ...p.stats(), insistencias: { titulos, conseguidas } }];
+}));
 
 module.exports = {
   segmentType, register, all, get, fetchSources, renewSource, stats };

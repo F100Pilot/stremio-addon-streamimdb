@@ -58,9 +58,8 @@ async function openLane(url) {
 }
 
 // [stream]; [] se respondeu que não tem o título; null se falhou (vale a pena repetir).
-async function tryVidrock(t, diag = {}) {
+async function umaVez(t, diag, legendas) {
   try {
-    const legendas = fetchSubtitles(t);   // em paralelo: nunca rejeita
     const res = await web.get(`${BASE}/api/${pathOf(t)}`, { headers: HEADERS, timeout: TIMEOUT, validateStatus: s => s < 500 });
     diag.status = res.status;
     diag.passo = `API ${res.status}`;
@@ -98,6 +97,17 @@ async function tryVidrock(t, diag = {}) {
     console.log(`[dc:vidrock] erro: ${e.message}`);
     return null;
   }
+}
+
+// Recusa muitas vezes à primeira e responde em menos de meio segundo: há tempo para outra.
+async function tryVidrock(t, diag = {}) {
+  const legendas = fetchSubtitles(t);   // em paralelo: nunca rejeita
+  const r = await umaVez(t, diag, legendas);
+  if (r?.length || !/^(lanes 4|sem lanes)/.test(diag.passo)) return r;
+  await new Promise(ok => setTimeout(ok, 500));
+  const r2 = await umaVez(t, diag, legendas);
+  if (r2?.length) diag.passo = 'ok à 2.ª';
+  return r2;
 }
 
 async function check(tmdbId) {

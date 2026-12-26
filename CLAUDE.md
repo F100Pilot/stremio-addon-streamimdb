@@ -82,9 +82,9 @@ vídeo principal com os `alternates`; o que a CDN recusa não aparece. `/health`
 (`vidlink.alturas`) mostra as que tem dado — em Dez/2026, quase sempre 480p.
 `vidlink.passos` e `.recentes` dizem onde ficou cada procura (enc-dec, API, manifesto).
 O enc-dec deixa pedidos pendurados: até 4, um a cada 1,5 s, 8 s no total (`vidlink.pedidos`: qual
-ganhou). Se falhar, usa-se o último código do título, em memória (`vidlink.guardados`: idade em minutos e
-se serviu), e insiste-se em segundo plano de 30 em 30 s, até 5 min. A API não: repetir um 504 ou uma resposta
-sem vídeo não salvou nenhum título e só atrasou o erro (Dez/2026).
+ganhou). O código dura uns 2 min: com 3 ou mais nunca serviu (Dez/2026), por isso não vale a pena
+guardá-lo em disco; reutiliza-se só até aos 90 s. A API não se repete logo: um 504 ou uma resposta
+sem vídeo repetidos não salvaram nenhum título e só atrasaram o erro (Dez/2026).
 É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
 aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
 
@@ -105,6 +105,12 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
   lista de entradas sem vídeo, que davam 502.
 - `/health` (`vidrock`, `vidnest`): `passos` e `recentes`, como no Vidlink. Se uma falhar, a lista
   guarda-se 20 s em vez de 5 min; se responder que não tem o título (404, sem lanes), 5 min.
+- O VidRock, recusado ou sem lanes, tenta outra vez passado meio segundo ("ok à 2.ª" nos passos).
+
+### Repetição em segundo plano
+Quando uma fonte com `softMs` (Vidlink, VidRock, VidNest) falha, `providers/index.js` repete a procura
+completa de 30 em 30 s, até 5 min, no máximo 5 títulos por fonte. O vídeo fica pronto 10 min, para o ↻.
+`/health`: `insistencias` de cada fonte. Se ela respondeu que não tem o título, não se insiste.
 
 ### Internet Archive
 API pública, só filmes. A licença é declarada por quem carrega e **não é de fiar** (King Kong
