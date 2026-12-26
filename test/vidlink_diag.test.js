@@ -25,18 +25,19 @@ test('Vidlink: o /health diz em que passo falhou, sem títulos nem texto de fora
     ['ok, manifesto lento', 0, 0, erro('ECONNABORTED')],
     ['ok', 0, 0, { status: 200, data: '<MPD><Representation height="480"/></MPD>' }],
   ];
+  let id = 987654;   // um título por caso: o código fica guardado
   for (const [passo, e, a, c] of casos) {
     enc = e || { status: 200, data: { result: 'E' } };
     api = a || { status: 200, data: { stream: dash } };
     cdn = c;
-    const r = await vidlink.resolve({ tmdbId: 987654, type: 'movie' });
+    const r = await vidlink.resolve({ tmdbId: id++, type: 'movie' });
     const s = vidlink.stats();
     assert.equal(s.recentes[0].passo, passo);
     assert.equal(s.passos[passo], 1);
     assert.equal(!!r, passo.startsWith('ok'), passo);
   }
   const s = vidlink.stats();
-  assert.doesNotMatch(JSON.stringify(s), /segredo|987654|https?:/);
+  assert.doesNotMatch(JSON.stringify(s), /segredo|9876|https?:/);
 
   // O teste de saúde não se mistura com os títulos pedidos, mas diz o passo.
   enc = { status: 429, data: '' };
@@ -50,6 +51,7 @@ test('Vidlink: o /health diz em que passo falhou, sem títulos nem texto de fora
 test('Vidlink: segundo pedido ao enc-dec pendurado; a API não se repete', async () => {
   const bom = { status: 200, data: { stream: { deliveryType: 'dash', playlist: 'https://c.h/i.mpd' } } };
   const e504 = () => { throw Object.assign(new Error('x'), { code: 'ERR_BAD_RESPONSE', response: { status: 504 } }); };
+  let id = 500;
   const corre = async (encs, apis) => {
     const n = { enc: 0, api: 0 };
     web.get = async (u, o) => {
@@ -57,7 +59,7 @@ test('Vidlink: segundo pedido ao enc-dec pendurado; a API não se repete', async
       if (u.includes('/api/b/')) return apis[n.api++]();
       return { status: 200, data: '<MPD><Representation height="480"/></MPD>' };
     };
-    const r = await vidlink.resolve({ tmdbId: 5, type: 'movie' });
+    const r = await vidlink.resolve({ tmdbId: id++, type: 'movie' });
     return { ok: !!r, ...n, ...vidlink.stats().recentes[0] };
   };
   const enc = () => ({ status: 200, data: { result: 'E' } });
