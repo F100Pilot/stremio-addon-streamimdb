@@ -15,6 +15,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `net.js` — cliente HTTP (`web`) para tudo o que vem de fora; **recusa IPs locais**. Também
   `cdnHeaders` (Referer/Origin) e `hedged` (repete em paralelo um pedido pendurado)
 - `server.js` — rotas: addon, proxy (`/hls` `/sg` `/seg` `/dash` `/dseg` `/sub`), `/health`, `/plays`
+- `access.js` — endereço privado opcional (`ACCESS_KEY`)
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
@@ -49,6 +50,9 @@ e em que passo parou. `/health`: `segmentos` (o que a CDN de cada fonte responde
   com o título e a fonte que vão no token). Nunca invalidar endereços já entregues —
   em 24/12/2026 isso deixou o Stremio sem abrir nada. `/health` (`enderecos`) e
   `/plays` (`motivo`) mostram os recusados e os renovados.
+- Com `ACCESS_KEY` no `.env`, manifesto e listas só em `/{chave}/…`; sem a chave, lista vazia. As
+  rotas de vídeo ficam de fora de propósito (têm tokens, e os endereços guardados têm de abrir).
+  `/health` → `acesso`. Os testes a listas em produção passam a precisar da chave: não a pedir no chat.
 - `/dseg` e `/sg` validam o caminho **depois** de normalizado.
 - Média nunca sai como `text/html` (a VixSrc disfarça os segmentos de `.html`).
 - O repositório é público: nada de chaves, domínios ou emails novos nos ficheiros.
@@ -85,8 +89,9 @@ O enc-dec deixa pedidos pendurados: até 4, um a cada 1,5 s, 8 s no total (`vidl
 ganhou). O código dura uns 2 min: com 3 ou mais nunca serviu (Dez/2026), por isso não vale a pena
 guardá-lo em disco; reutiliza-se só até aos 90 s. A API não se repete logo: um 504 ou uma resposta
 sem vídeo repetidos não salvaram nenhum título e só atrasaram o erro (Dez/2026).
-É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar, a entrada
-aparece como `⏳` (token sem `u`) e o play espera pela procura já a decorrer.
+É lento: a lista espera `VIDLINK_SOFT_MS` depois da VixSrc. Se não chegar fica de fora até à lista
+seguinte (`confirmed`). Já não se criam entradas `⏳` (token sem `u`), que davam 502 quando não havia
+vídeo, mas as que o Stremio guardou continuam a abrir.
 
 ### VidRock e VidNest
 As duas respondem cifrado em AES-256-GCM (`gcm.js`), com uma chave que vem do bundle JS do
@@ -235,6 +240,7 @@ Telegram, webhook — via `deploy/notify.js`.
 |---|---|
 | `TMDB_API_KEY` | — (obrigatória; `/health` diz de onde vem em `chaveTmdb`) |
 | `PROXY_SECRET` | aleatório por processo (definir no .env p/ os endereços sobreviverem a reinícios) |
+| `ACCESS_KEY` | — (sem ela o addon é público) |
 | `SERVER_URL` | base pública (Cloudflare Tunnel) |
 | `CACHE_TTL_MS` / `TMDB_CACHE_TTL_MS` | `300000` / `3600000` |
 | `MAX_QUEUE` | `8` pesquisas em simultâneo |

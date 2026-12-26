@@ -176,6 +176,7 @@ module.exports = {
   formats: ['dash', 'hls'],
   referer: VIDLINK_REF + '/',
   softMs: parseInt(process.env.VIDLINK_SOFT_MS, 10) || 2000,
+  confirmed: true,
   deadSubs: true,
   async resolve(t) {
     const t0 = Date.now(), diag = {};

@@ -260,3 +260,28 @@ test('VidNest: um 429 espera e repete; as outras fontes não', async () => {
   const v = JSON.parse(await text(B + '/health')).segmentos.VidNest;
   assert.equal(v.recuperados, 2); assert.equal(v.retryAfter, 600);
 });
+
+test('endereço privado: sem a chave não há manifesto nem listas; o vídeo já entregue continua', async () => {
+  const saude = async () => JSON.parse(await text(B + '/health')), K = 'chave-de-teste-0123';
+  try {
+    assert.equal((await get(B + '/manifest.json')).status, 200, 'sem ACCESS_KEY fica como estava');
+    process.env.ACCESS_KEY = 'curta'; assert.match((await saude()).acesso.erro, /inválida/);
+    assert.equal((await get(B + '/manifest.json')).status, 200);
+
+    process.env.ACCESS_KEY = K;
+    const antes = (await saude()).uso.procuras;
+    for (const p of ['/', '/manifest.json', '/errada-errada-errada/manifest.json', `/${K}x/manifest.json`, '//manifest.json', '/MANIFEST.json', '/manifest.json/', '/manifest%2Ejson']) assert.equal((await get(B + p)).status, 404, p);
+    for (const p of ['/stream/movie/xx.json', '/STREAM/movie/xx.json', '/%73tream/movie/xx.json', '/errada-errada-errada/stream/movie/xx.json']) {
+      const r = await get(B + p); assert.ok(r.status === 404 || r.buf.toString() === '{"streams":[]}', p);
+    }
+    const r = await get(B + '/stream/movie/xx.json');
+    assert.deepEqual([r.status, r.h.get('access-control-allow-origin'), r.buf.toString()], [200, '*', '{"streams":[]}']);
+    let s = await saude(); assert.equal(s.uso.procuras, antes, 'não chegam a procurar'); assert.ok(s.acesso.privado && s.acesso.recusados >= 9);
+    assert.doesNotMatch(JSON.stringify(s), new RegExp(K));
+
+    assert.match(await text(`${B}/${K}/manifest.json`), /StreamIMDb/);
+    assert.match(await text(`${B}/${K}/`), /install-btn/); assert.match(await text(`${B}/${K}`), /install-btn/);
+    await text(`${B}/${K}/stream/movie/xx.json`); assert.equal((await saude()).uso.procuras, antes + 1);
+    assert.match(await text(hls(C + '/playlist/1')), /EXTM3U/); assert.equal((await get(seg(C + '/v/0001-1.html'))).status, 200);
+  } finally { delete process.env.ACCESS_KEY; }
+});

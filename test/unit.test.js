@@ -133,7 +133,7 @@ test('Internet Archive: só filmes livres, inteiros, por endereço directo', asy
   reg.resolve = antesR;
 });
 
-test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', async () => {
+test('Vidlink: resolução verdadeira, melhor alternativa, e na lista só com vídeo', async () => {
   const d = require('../providers'), antes = web.get;
   let stream, demora = 0;
   const dash = (n, extra) => ({ type: 'dash', deliveryType: 'dash', requiresProxy: true, playlist: `https://c/${n}/i.mpd`, headers: { Cookie: 'x' }, playlistHeaders: { Cookie: 'x' }, ...extra });
@@ -155,12 +155,11 @@ test('Vidlink: resolução verdadeira, melhor alternativa, e sempre na lista', a
   stream = { deliveryType: 'file', qualities: { 1080: {} } }; assert.equal(await lista('tt24'), undefined, 'não tem o título');
 
   stream = dash(1080); demora = 2600;
-  const p = await lista('tt25'); assert.equal(p.pending, true);
+  assert.equal(await lista('tt25'), undefined, 'a caminho: ainda não aparece');
   assert.equal((await d.renewSource('tt25', 'Vidlink', '')).quality, '1080p', 'o play espera pela procura a decorrer');
   assert.equal((await lista('tt25')).quality, '1080p', 'e a abertura seguinte já a traz');
   const { get } = require('../addon');
-  const s = (await get('stream', 'movie', 'tt26')).streams.find(x => /Vidlink/.test(x.title));
-  assert.match(s.title, /⏳ · Vidlink/); assert.match(s.url, /\/dash\//); assert.ok(s.subtitles.length);
+  assert.ok(!(await get('stream', 'movie', 'tt26')).streams.some(x => /⏳/.test(x.title)));
   web.get = antes;
 });
 

@@ -78,11 +78,11 @@
     <a id="report-btn" class="btn btn-report" href="#">&#9993; Send Report</a>
   </div>
   <div class="footer">
-    <a href="/manifest.json">manifest.json</a> &nbsp;·&nbsp;
+    <a href="manifest.json">manifest.json</a> &nbsp;·&nbsp;
     <a href="https://github.com/F100Pilot/stremio-addon-streamimdb" target="_blank" rel="noopener">GitHub</a>
   </div>
   <script>
-    document.getElementById('install-btn').href = 'stremio://' + window.location.host + '/manifest.json';
+    document.getElementById('install-btn').href = 'stremio://' + window.location.host + window.location.pathname.replace(/[^/]*$/, '') + 'manifest.json';
     fetch('/version-check').then(function (r) { return r.json(); }).then(function (d) {
       document.getElementById('version').textContent = 'v' + d.current + ' · ';
       if (d.outdated && d.latest) {

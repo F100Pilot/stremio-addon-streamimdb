@@ -21,6 +21,7 @@ const { rewriteManifest, rewriteMpd, dashSegmentUrl, segmentUrl } = require('./h
 const { loadSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
 const plays = require('./plays');
+const access = require('./access');
 
 const app = express();
 app.disable('x-powered-by');
@@ -34,6 +35,7 @@ app.use(compression({
   filter: (req, res) => !/^\/(sg|d?seg)\//.test(req.path) && compression.filter(req, res),
 }));
 
+app.use(access.middleware);   // antes de tudo o que conta ou responde
 app.use(plays.middleware);
 app.use(getRouter(addonInterface));
 
@@ -66,6 +68,7 @@ app.get('/health', (req, res) => {
     health: getHealthStatus(),
     prefetch: prefetch.prefetchStats(),
     chaveTmdb: TMDB_KEY_ORIGIN,
+    acesso: access.status(),
     enderecos: tokens.stats,
     segmentos: segStats,
     uso: plays.usage(),
