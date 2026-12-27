@@ -16,6 +16,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
   `cdnHeaders` (Referer/Origin) e `hedged` (repete em paralelo um pedido pendurado)
 - `server.js` — rotas: addon, proxy (`/hls` `/sg` `/seg` `/dash` `/dseg` `/sub`), `/health`, `/plays`
 - `access.js` — endereço privado opcional (`ACCESS_KEY`)
+- `acessos.js` — registo privado (hora, título, resultado; sem IPs) em `acessos.log`, só no servidor.
+  Ler: `node acessos.js 50`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
@@ -241,6 +243,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `TMDB_API_KEY` | — (obrigatória; `/health` diz de onde vem em `chaveTmdb`) |
 | `PROXY_SECRET` | aleatório por processo (definir no .env p/ os endereços sobreviverem a reinícios) |
 | `ACCESS_KEY` | — (sem ela o addon é público) |
+| `ACESSOS_LOG` | `acessos.log` na pasta do addon (`off` desliga) |
 | `SERVER_URL` | base pública (Cloudflare Tunnel) |
 | `CACHE_TTL_MS` / `TMDB_CACHE_TTL_MS` | `300000` / `3600000` |
 | `MAX_QUEUE` | `8` pesquisas em simultâneo |

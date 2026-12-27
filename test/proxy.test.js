@@ -3,6 +3,7 @@
 process.env.NODE_ENV = 'test';
 process.env.ALLOW_PRIVATE = '1';
 process.env.HEALTH_CHECK_INTERVAL_MS = '0';
+process.env.ACESSOS_LOG = require('path').join(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'acessos-')), 'a.log');
 process.env.PROXY_SECRET = process.env.SECRET_PARA_TESTE = 'segredo-de-teste';
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
@@ -284,4 +285,30 @@ test('endereço privado: sem a chave não há manifesto nem listas; o vídeo já
     await text(`${B}/${K}/stream/movie/xx.json`); assert.equal((await saude()).uso.procuras, antes + 1);
     assert.match(await text(hls(C + '/playlist/1')), /EXTM3U/); assert.equal((await get(seg(C + '/v/0001-1.html'))).status, 200);
   } finally { delete process.env.ACCESS_KEY; }
+});
+
+test('registo privado de acessos: hora, título e resultado, sem IPs nem chave', async () => {
+  const fs = require('fs'), K = 'chave-de-teste-0123', f = process.env.ACESSOS_LOG;
+  const linhas = () => fs.readFileSync(f, 'utf8').trim().split('\n').map(l => l.split('\t').slice(1).join(' '));
+  const { sign } = require('../proxy_token');
+  fs.rmSync(f, { force: true });
+  const relogio = Date.now; Date.now = () => relogio() + 61000;   // os testes de trás não contam como repetidos
+  try {
+    process.env.ACCESS_KEY = K;
+    for (let i = 0; i < 3; i++) await get(B + '/stream/series/tt901:1:2.json');
+    await get(`${B}/errada-errada-errada/stream/movie/tt902.json`); await get(`${B}/stream/movie/tt9%0Alixo.json`);
+    await get(B + '/manifest.json');
+    await get(`${B}/${K}/stream/movie/tt903x.json`);   // aceite, mas não é um título
+    await get(hls(C + '/playlist/1', { i: 'tt904:3:4', f: 'VixSrc' })); await get(hls(C + '/playlist/1', { i: 'tt904:3:4', f: 'VixSrc' }));
+    const dseg = sign({ o: C, h: 'https://cdn', r: 'https://vidlink.pro/', i: 'tt905' });
+    await get(`${B}/dseg/${dseg}/fora/x.m4s`); await get(`${B}/hls/forjado.m3u8`);
+    await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual(linhas(), ['lista recusada tt901:1:2', 'lista recusada tt902', 'lista recusada ?', 'instalação recusada -', 'lista aceite ?',
+      'vídeo aberto tt904:3:4', 'vídeo recusado tt905', 'vídeo recusado ?'], 'repetidos no mesmo minuto não contam');
+    const tudo = fs.readFileSync(f, 'utf8');
+    assert.match(tudo, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\t/); assert.doesNotMatch(tudo, new RegExp(`127\\.0|${K}|lixo|errada`));
+    assert.equal(fs.statSync(f).mode & 0o77, 0, 'só o dono o lê');
+    fs.writeFileSync(f, 'x'.repeat(2.1e6)); await get(B + '/stream/movie/tt906.json');
+    assert.ok(fs.statSync(f).size < 200, 'não cresce sem fim'); assert.ok(fs.existsSync(f.replace('.log', '.antigo.log')));
+  } finally { delete process.env.ACCESS_KEY; Date.now = relogio; }
 });

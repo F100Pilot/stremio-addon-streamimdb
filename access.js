@@ -3,6 +3,7 @@
 // /{chave}/manifest.json. O vídeo e as legendas não mudam: já levam tokens assinados, e
 // os endereços guardados pelo Stremio têm de continuar a abrir.
 const crypto = require('crypto');
+const acessos = require('./acessos');
 
 const ABERTAS = /^\/(hls|sg|seg|sub|dash|dseg|health|plays|version-check)(\/|$)/;
 const hash = s => crypto.createHash('sha256').update(s).digest();
@@ -25,6 +26,7 @@ function middleware(req, res, next) {
     return next();
   }
   recusados++;
+  acessos.recusado(req);
   // Quem ainda tem o endereço antigo vê uma lista vazia, e não um erro.
   res.set('Access-Control-Allow-Origin', '*');
   if (req.path.startsWith('/stream/')) return res.json({ streams: [] });

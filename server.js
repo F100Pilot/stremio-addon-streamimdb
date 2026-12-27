@@ -22,6 +22,7 @@ const { loadSubtitle } = require('./sub_fetch');
 const prefetch = require('./prefetch');
 const plays = require('./plays');
 const access = require('./access');
+const acessos = require('./acessos');
 
 const app = express();
 app.disable('x-powered-by');
@@ -36,6 +37,7 @@ app.use(compression({
 }));
 
 app.use(access.middleware);   // antes de tudo o que conta ou responde
+app.use(acessos.middleware);
 app.use(plays.middleware);
 app.use(getRouter(addonInterface));
 
