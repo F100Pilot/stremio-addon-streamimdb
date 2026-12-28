@@ -37,8 +37,8 @@ function makeVideoUrl(s, id) {
 }
 
 // 30 dias: as legendas vêm na mesma lista guardada e não se renovam.
-function makeSubProxyUrl(subUrl, referer) {
-  const token = sign({ u: subUrl, r: referer }, 30);
+function makeSubProxyUrl(subUrl, referer, ua) {
+  const token = sign({ u: subUrl, r: referer, ...(ua ? { a: ua } : {}) }, 30);
   return `${SERVER_BASE}/sub/${token}.vtt`;
 }
 
@@ -114,7 +114,7 @@ builder.defineStreamHandler(async (args) => {
           // As legendas externas não precisam (nem devem levar) o referer da
           // CDN de vídeo — vêm de outro sítio.
           const ref = t.name ? null : (t.referer || s.referer);
-          return { id, lang, url: makeSubProxyUrl(t.url, ref) };
+          return { id, lang, url: makeSubProxyUrl(t.url, ref, t.name ? null : t.ua) };
         });
 
         return {

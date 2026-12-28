@@ -13,10 +13,10 @@ const stats = { ok: 0, falhas: 0, porEstado: {}, ultimaFalha: null };
 
 // Sempre em bytes: em modo texto uma legenda Latin-1 perdia os acentos antes de
 // a podermos descodificar.
-async function download(url, referer) {
+async function download(url, referer, ua) {
   const res = await web.get(url, {
     // Só gzip: é o único que descomprimimos à mão.
-    headers: { ...cdnHeaders(referer), 'Accept-Encoding': 'gzip' },
+    headers: { ...cdnHeaders(referer), ...(ua ? { 'User-Agent': ua } : {}), 'Accept-Encoding': 'gzip' },
     timeout: 15000, responseType: 'arraybuffer', decompress: false,
     maxContentLength: MAX_BYTES, validateStatus: s => s < 500,
   });
@@ -56,15 +56,15 @@ function normalizeTimestamps(vtt) {
 }
 
 // → { status: 200, vtt } ou { status, why }
-async function loadSubtitle(url, referer) {
-  let r = await download(url, referer);
+async function loadSubtitle(url, referer, ua) {
+  let r = await download(url, referer, ua);
   if (r.status !== 200) return r;
   // Faixas SUBTITLES do HLS: playlist → ficheiro .vtt.
   if (r.text.trimStart().startsWith('#EXTM3U')) {
     const seg = r.text.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
     if (!seg) return { status: 502, why: 'playlist de legenda vazia' };
     url = new URL(seg, url).href;
-    r = await download(url, referer);
+    r = await download(url, referer, ua);
     if (r.status !== 200) return r;
   }
   const vtt = /^\uFEFF?WEBVTT/.test(r.text) ? r.text : srtToVtt(r.text);

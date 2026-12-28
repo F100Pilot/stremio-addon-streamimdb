@@ -353,7 +353,7 @@ app.all('/sub/:token.vtt', async (req, res) => {
   const t = readToken(req, res, 'u');
   if (!t) return;
   try {
-    const r = await loadSubtitle(t.u, t.r);
+    const r = await loadSubtitle(t.u, t.r, t.a);
     if (r.status !== 200) return res.status(r.status).type('text/plain').send(`Subtitle error: ${r.why}`);
     res.set('Content-Type', 'text/vtt; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=3600');

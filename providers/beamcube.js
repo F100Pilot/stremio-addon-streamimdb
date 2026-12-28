@@ -31,6 +31,7 @@ async function fetchSubtitles(t) {
       lang: normalizeLang(s.language || s.label),
       label: s.label + (s.sdh ? ' (SDH)' : ''),
       referer: REF,
+      ua: BEAM_UA,   // a Cloudflare do fli.cx recusa a UA Windows+Chrome do addon
     }));
   } catch { return []; }
 }

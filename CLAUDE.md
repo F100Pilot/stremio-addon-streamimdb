@@ -119,7 +119,10 @@ o endereço do master HLS em claro, sem Turnstile nem cifra. Pelo IMDb id direct
 conversão TMDB para o vídeo. As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
 O `/health` (`beamcubeDiag`) usa a própria API deles (`/embed/{tipo}/{tmdb}.json`) para
 converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardados é
-`Beamcube`: nunca muda.
+`Beamcube`: nunca muda. A Cloudflare do `fli.cx` recusa (403) a UA Windows+Chrome do
+addon, tanto na API como nas legendas: o provider manda uma UA de Linux+Chrome, e as
+legendas levam-na no token (`a`) para o `/sub` a usar no fetch (o vídeo está noutra CDN
+e não precisa). As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
 
 ### Repetição em segundo plano
 Quando uma fonte com `softMs` (Vidlink, VidNest) falha, `providers/index.js` repete a procura

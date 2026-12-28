@@ -351,3 +351,30 @@ test('Beamcube: /api/play + /api/subs + check via tmdb→imdb', async () => {
     assert.equal((await beam.check(99)).ok, false, 'sem imdb: não ok');
   } finally { web.get = antes; }
 });
+
+test('Beamcube: legendas levam o UA e o /sub usa-o (Cloudflare recusa a UA de defeito)', async () => {
+  const d = require('../providers'), beam = d.get('Beamcube'), antes = web.get;
+  web.get = async (u, o) => {
+    if (u.includes('/api/play?id=tt0076759')) return { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/m.m3u8', type: 'hls', height: 1080 }] } };
+    if (u.includes('/api/subs?id=tt0076759')) return { status: 200, data: { tracks: [{ language: 'en', label: 'English', src: '/subs/en.vtt' }] } };
+    return antes(u, o);
+  };
+  try {
+    const r = await beam.resolve({ imdbId: 'tt0076759', type: 'movie' });
+    const sub = r[0].subtitles[0];
+    assert.match(sub.ua, /Linux/, 'a legenda leva a UA de Linux');
+
+    // O /sub tem de reencaminhar essa UA ao fetch.
+    const sf = require('../sub_fetch');
+    let visto = null;
+    web.get = async (u, o) => { visto = o?.headers?.['User-Agent']; return { status: 200, data: Buffer.from('WEBVTT\n\n00:00.000 --> 00:01.000\noi\n') }; };
+    const out = await sf.loadSubtitle(sub.url, sub.referer, sub.ua);
+    assert.equal(out.status, 200);
+    assert.match(visto, /Linux/, 'o fetch da legenda usou a UA passada, não a de defeito');
+
+    // Sem UA (fontes antigas): mantém a de defeito.
+    visto = null;
+    await sf.loadSubtitle('https://x/y.vtt', 'https://x/');
+    assert.match(visto, /Windows/, 'sem UA explícita fica a de defeito');
+  } finally { web.get = antes; }
+});
