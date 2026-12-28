@@ -21,7 +21,7 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
-  `archive.js`); `index.js` tem o contrato, o registo e a procura em todas. Partilhados:
+  `beamcube.js`, `archive.js`); `index.js` tem o contrato, o registo e a procura em todas. Partilhados:
   `manifest.js` (ler o manifesto), `quality.js` (alturas), `gcm.js` (AES-GCM),
   `passos.js` (onde parou cada procura, para o `/health`). Fonte nova = ficheiro novo + `register`.
   O `name` vai nos endereços já entregues: nunca mudar
@@ -112,6 +112,14 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
   lista de entradas sem vídeo, que davam 502.
 - `/health` (`vidrock`, `vidnest`): `passos` e `recentes`, como no Vidlink. Se uma falhar, a lista
   guarda-se 20 s em vez de 5 min; se responder que não tem o título (404, sem lanes), 5 min.
+
+### Beamcube
+`embed.beamcube.top` é a fachada pública do `fli.cx`: a API (`/api/play?id=tt...`) devolve
+o endereço do master HLS em claro, sem Turnstile nem cifra. Pelo IMDb id directo, sem
+conversão TMDB para o vídeo. As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
+O `/health` (`beamcubeDiag`) usa a própria API deles (`/embed/{tipo}/{tmdb}.json`) para
+converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardados é
+`Beamcube`: nunca muda.
 
 ### Repetição em segundo plano
 Quando uma fonte com `softMs` (Vidlink, VidNest) falha, `providers/index.js` repete a procura
@@ -254,6 +262,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
 | `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
+| `BEAMCUBE_TIMEOUT_MS` | `12000` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |
 | `OPENSUBTITLES` / `_LANGS` / `_MAX` / `_TIMEOUT_MS` | ligado / `por,pob,eng` / `3` / `8000` |

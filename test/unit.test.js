@@ -297,7 +297,13 @@ test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', asy
   const axios = require('axios'), avisos = [];
   process.env.ALERT_WEBHOOK = 'https://aviso/'; axios.post = async (_, b) => { avisos.push(b.text); };
   const antes = web.get; let vivo = false;
-  web.get = async (u, o) => (u.includes('vidlink.pro/api') && !vivo ? { status: 200, data: null } : antes(u, o));
+  web.get = async (u, o) => {
+    if (u.includes('vidlink.pro/api') && !vivo) return { status: 200, data: null };
+    if (u.includes('embed.beamcube.top/embed/')) return { status: 200, data: { available: true, imdb: 'tt0076759' } };
+    if (u.includes('fli.cx/api/play')) return { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/m.m3u8', type: 'hls', height: 1080 }] } };
+    if (u.includes('fli.cx/api/subs')) return { status: 200, data: { tracks: [] } };
+    return antes(u, o);
+  };
   const { healthCheck } = require('../health');
   await healthCheck(); await healthCheck(); vivo = true; await healthCheck();
   assert.equal(avisos.length, 0);
@@ -305,4 +311,43 @@ test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', asy
   assert.equal(avisos.length, 1); assert.match(avisos[0], /Fonte em baixo/);
   vivo = true; await healthCheck(); await healthCheck();
   assert.equal(avisos.length, 2); assert.match(avisos[1], /reposta/);   // com o Internet Archive sempre em baixo
+});
+
+test('Beamcube: /api/play + /api/subs + check via tmdb→imdb', async () => {
+  const d = require('../providers'), antes = web.get;
+  const beam = d.get('Beamcube');
+  web.get = async (u, o) => {
+    if (u.endsWith('/api/play?id=tt0076759')) return { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/m.m3u8', type: 'hls', height: 1080 }], tracks: [] } };
+    if (u.includes('/api/play?id=tt1&s=2&e=3')) return { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/ep.m3u8', type: 'hls', height: 720 }] } };
+    if (u.includes('/api/subs?id=tt0076759')) return { status: 200, data: { tracks: [{ language: 'en', label: 'English', src: '/subs/en.vtt' }, { language: 'en', label: 'English', sdh: true, src: 'https://fli.cx/subs/en-sdh.vtt' }] } };
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('embed.beamcube.top/embed/movie/11.json')) return { status: 200, data: { available: true, imdb: 'tt0076759', tmdb: 11 } };
+    if (u.includes('embed.beamcube.top/embed/movie/99.json')) return { status: 200, data: { available: false } };
+    return antes(u, o);
+  };
+  try {
+    const r = await beam.resolve({ imdbId: 'tt0076759', type: 'movie' });
+    assert.ok(r?.length && r[0].url === 'https://cdn.beam.test/m.m3u8');
+    assert.equal(r[0].quality, '1080p');
+    assert.equal(r[0].referer, 'https://embed.beamcube.top/');
+    assert.equal(r[0].subtitles.length, 2);
+    assert.equal(r[0].subtitles[0].url, 'https://fli.cx/subs/en.vtt', 'URL relativa resolve contra o fli.cx');
+    assert.match(r[0].subtitles[1].label, /SDH/);
+
+    const rEp = await beam.resolve({ imdbId: 'tt1', type: 'series', season: 2, episode: 3 });
+    assert.ok(rEp?.length && rEp[0].url === 'https://cdn.beam.test/ep.m3u8');
+
+    web.get = async () => ({ status: 200, data: { sources: [] } });
+    assert.deepEqual(await beam.resolve({ imdbId: 'tt404', type: 'movie' }), [], 'sem sources: não insiste');
+
+    web.get = async (u, o) => (u.includes('embed.beamcube.top/embed/movie/11.json')
+      ? { status: 200, data: { available: true, imdb: 'tt0076759', tmdb: 11 } }
+      : u.includes('/api/play?id=tt0076759') ? { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/m.m3u8', type: 'hls', height: 2160 }] } }
+      : { status: 200, data: { tracks: [] } });
+    const chk = await beam.check(11);
+    assert.ok(chk.ok, `check ok: ${chk.message}`);
+
+    web.get = async () => ({ status: 200, data: { available: false } });
+    assert.equal((await beam.check(99)).ok, false, 'sem imdb: não ok');
+  } finally { web.get = antes; }
 });

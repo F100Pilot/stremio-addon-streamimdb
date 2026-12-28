@@ -45,6 +45,7 @@ register(require('./vixsrc'));
 register(require('./vidlink'));
 register(require('./vidrock'));
 register(require('./vidnest'));
+register(require('./beamcube'));
 register(require('./archive'));
 
 const all = () => [...registry.values()];
