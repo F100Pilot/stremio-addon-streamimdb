@@ -2,7 +2,6 @@
 // Beamcube / Flicx: a API devolve o endereço do master HLS a partir do IMDb id. Sem
 // cifra nem Turnstile; o Beamcube é a fachada pública (embed.beamcube.top) do Flicx.
 const { web, cdnHeaders } = require('../net');
-const { UA } = require('../config');
 const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
 const { registo } = require('./passos');
@@ -10,7 +9,10 @@ const { registo } = require('./passos');
 const API = 'https://fli.cx';
 const REF = 'https://embed.beamcube.top/';
 const TIMEOUT = parseInt(process.env.BEAMCUBE_TIMEOUT_MS, 10) || 12000;
-const HEADERS = { 'User-Agent': UA, ...cdnHeaders(REF), 'Accept': 'application/json' };
+// A Cloudflare do fli.cx recusa 403 à combinação Windows+Chrome do addon; uma UA
+// de Linux+Chrome (ou mobile, Firefox, Safari) passa.
+const BEAM_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const HEADERS = { ...cdnHeaders(REF), 'User-Agent': BEAM_UA, 'Accept': 'application/json' };
 
 const { stats, anota } = registo();
 const query = t => {
