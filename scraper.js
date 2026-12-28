@@ -85,9 +85,16 @@ async function addExternalSubtitles(streams, imdbId, type, season, episode) {
     }),
   ]);
   if (!subs.length) return;
+  // Só entram as que mesmo abrem. Desde Dez/2026 o dl.opensubtitles.org devolve
+  // 401 (anti-robô): apareciam na lista e não carregavam. Testa-se cada uma (em
+  // paralelo); as 401/403/404 caem. Erro de rede/timeout fica (benefício da dúvida).
+  const vivas = await Promise.all(subs.map(x => subtitleExists(x.url, x.referer)));
+  const abrem = subs.filter((_, i) => vivas[i]);
+  if (abrem.length < subs.length) console.log(`[subs] externas: ${abrem.length}/${subs.length} abrem`);
+  if (!abrem.length) return;
   for (const s of streams) {
     const tem = new Set((s.subtitles || []).map(t => toIso3(t.lang)));
-    const novas = subs.filter(x => !tem.has(x.lang));
+    const novas = abrem.filter(x => !tem.has(x.lang));
     if (!novas.length) continue;
     s.subtitles = [...(s.subtitles || []), ...novas];
     console.log(`[scraper] ${novas.length} legenda(s) externa(s) para ${s.source || '?'}`);
@@ -229,4 +236,4 @@ function getStatus() {
   };
 }
 
-module.exports = { fetchVideoSource, keepCached, getStatus };
+module.exports = { fetchVideoSource, keepCached, getStatus, addExternalSubtitles };

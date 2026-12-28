@@ -160,7 +160,10 @@ encode diferente e as de uma não sincronizam com a outra. Primeiro as da própr
 (VixSrc: manifesto; Vidlink: `stream.captions`, tirando as que dão 404); depois
 `subtitles_os.js` junta só as línguas em falta, do addon público do Stremio
 (`opensubtitles-v3.strem.io`; sincronia não garantida). O download directo do
-OpenSubtitles tem protecção anti-robô desde Dez/2026 e não se contorna.
+OpenSubtitles tem protecção anti-robô desde Dez/2026 e não se contorna: o addon
+devolve endereços do `dl.opensubtitles.org`, que responde 401. Por isso cada legenda
+externa é testada (`subtitleExists`) antes de entrar na lista e as 401/403/404 caem —
+aparecem só as que mesmo abrem (`scraper.addExternalSubtitles`).
 
 ## Medição de débito por título (`stream_probe.js`)
 Uma fonte pode **responder** e mesmo assim engasgar: em Out/2026 a API da

@@ -378,3 +378,26 @@ test('Beamcube: legendas levam o UA e o /sub usa-o (Cloudflare recusa a UA de de
     assert.match(visto, /Windows/, 'sem UA explícita fica a de defeito');
   } finally { web.get = antes; }
 });
+
+test('legendas externas: as que não abrem (401/403/404) não entram na lista', async () => {
+  const { addExternalSubtitles } = require('../scraper');
+  const antes = web.get;
+  web.get = async (u, o) => {
+    if (u.includes('/subtitles/')) return { status: 200, data: { subtitles: [
+      { url: 'https://dl.opensubtitles.org/viva.srt', lang: 'por' },
+      { url: 'https://dl.opensubtitles.org/morta.srt', lang: 'por' },
+      { url: 'https://dl.opensubtitles.org/eng-morta.srt', lang: 'eng' },
+    ] } };
+    if (u.includes('viva')) return { status: 206 };
+    if (u.includes('morta')) return { status: 401 };   // anti-robô
+    throw new Error('inesperado: ' + u);
+  };
+  try {
+    const streams = [{ source: 'VixSrc', subtitles: [] }];
+    await addExternalSubtitles(streams, 'tt1', 'movie');
+    const urls = streams[0].subtitles.map(s => s.url);
+    assert.equal(urls.length, 1, 'só a que abre entra');
+    assert.match(urls[0], /viva/);
+    assert.ok(!urls.some(u => /morta/.test(u)), 'nenhuma morta');
+  } finally { web.get = antes; }
+});
