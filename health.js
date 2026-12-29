@@ -43,11 +43,6 @@ let alertSent  = false;
 let lastMsg    = '';
 let lastCheckAt = null;
 let lastDetail = {};
-// O Vidlink falha uns minutos de cada vez e recupera sozinho: avisar logo dava dois
-// emails por cada soluço. Só se avisa à 3.ª verificação seguida (~15 min).
-const DEGRADED_CHECKS = 3;
-let degradedRun   = 0;
-let degradedAlert = false;   // saiu o aviso? (sem ele também não há "reposta")
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -64,8 +59,7 @@ async function testSource(p) {
 }
 
 // O serviço está de pé se PELO MENOS UMA fonte responder. Com alguma em baixo
-// fica "degradado": ainda serve, mas com menos alternativas — e é justamente
-// aí que interessa ser avisado, antes de ficar sem nada.
+// fica "degradado": ainda serve, mas com menos alternativas.
 async function testAPI() {
   const testes = await Promise.all(sources.all().map(testSource));
 
@@ -94,10 +88,8 @@ async function testAPI() {
     : { ok: true, message: 'todas as fontes OK' };
 
   if (lentas.length) {
-    // `slow` distingue "lenta" de "em baixo" no texto do alerta: o remédio é
-    // outro (não há redundância a repor — a fonte responde, mas engasga).
     return {
-      ok: true, degraded: true, slow: true,
+      ok: true, degraded: true,
       message: r.degraded
         ? `${r.message} | a entregar mal: ${lentasTxt}`
         : `as fontes respondem mas entregam mal — ${lentasTxt}`,
@@ -171,43 +163,14 @@ async function healthCheck() {
   const result = await testAPI();
   lastMsg = result.message;
 
+  // Só há aviso com TODAS as fontes em baixo: uma que cai e volta é o normal, e dava
+  // dezenas de emails. O resto vê-se no /health e no log.
   if (result.ok) {
-    if (lastStatus === 'down') {
-      const downSecs = downSince ? Math.floor((Date.now() - downSince) / 1000) : '?';
-      console.log('[health] ✓ FONTES RECUPERADAS');
-      await sendAlert(
-        '✅ <b>StreamIMDb — Fontes Recuperadas</b>',
-        `O serviço voltou a estar operacional após ${downSecs}s.\n<i>${esc(result.message)}</i>`,
-      );
-      downSince  = null;
-      alertSent  = false;
-    }
-
-    // "Degradado" = pelo menos uma fonte em baixo. Ainda serve streams, mas
-    // com menos alternativas. Avisa uma única vez por avaria.
-    if (result.degraded) {
-      if (++degradedRun >= DEGRADED_CHECKS && !degradedAlert) {
-        degradedAlert = true;
-        console.log(`[health] ⚠ DEGRADADO: ${result.message}`);
-        await sendAlert(
-          result.slow
-            ? '⚠️ <b>StreamIMDb — Fonte lenta</b>'
-            : '⚠️ <b>StreamIMDb — Fonte em baixo</b>',
-          result.slow
-            ? `${esc(result.message)}\n<i>O serviço responde, mas o vídeo vai parar para carregar nestes títulos.</i>`
-            : `${esc(result.message)}\n<i>O serviço continua a funcionar, mas com menos fontes.</i>`,
-        );
-      }
-      lastStatus = 'degraded';
-    } else {
-      degradedRun = 0;
-      if (degradedAlert) {
-        degradedAlert = false;
-        console.log('[health] ✓ redundância reposta');
-        await sendAlert('✅ <b>StreamIMDb — Redundância reposta</b>', esc(result.message));
-      }
-      lastStatus = 'ok';
-    }
+    const status = result.degraded ? 'degraded' : 'ok';
+    if (status !== lastStatus) console.log(`[health] ${lastStatus} → ${status}: ${result.message}`);
+    lastStatus = status;
+    downSince = null;
+    alertSent = false;
   } else {
     if (lastStatus !== 'down') {
       console.log(`[health] ✗ FONTES EM BAIXO: ${result.message}`);
@@ -219,8 +182,8 @@ async function healthCheck() {
     const downtimeMs = Date.now() - (downSince || Date.now());
     if (!alertSent && downtimeMs > 5 * 60 * 1000) {
       await sendAlert(
-        '🚨 <b>StreamIMDb — Fonte Indisponível</b>',
-        `Fonte inacessível há ${Math.floor(downtimeMs / 1000)}s.\n<i>${esc(result.message)}</i>`,
+        '🚨 <b>StreamIMDb — Todas as fontes em baixo</b>',
+        `Sem nenhuma fonte há ${Math.round(downtimeMs / 60000)} min.\n<i>${esc(result.message)}</i>`,
       );
       alertSent = true;
     }

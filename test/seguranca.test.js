@@ -78,13 +78,24 @@ test('/plays: só nomes de leitores conhecidos e um Range válido', () => {
   assert.equal(pede('3').ua, '(sem)');
 });
 
-test('avisos: o texto das fontes sai limpo', async () => {
-  const axios = require('axios'), sources = require('../providers'), post = axios.post, vix = sources.get('VixSrc'), antes = {};
+test('avisos: só com todas as fontes em baixo há mais de 5 min, uma vez, e com o texto limpo', async () => {
+  const axios = require('axios'), sources = require('../providers'), post = axios.post, antes = {}, relogio = Date.now;
+  let salto = 0, vivas = [];
   const avisos = []; process.env.ALERT_WEBHOOK = 'https://aviso/'; axios.post = async (_, b) => { avisos.push(b.text); };
-  for (const p of sources.all()) { antes[p.name] = p.check; p.check = async () => ({ ok: p !== vix, message: p === vix ? '<a href="//mau">x</a> & y' : 'OK' }); }
+  for (const p of sources.all()) { antes[p.name] = p.check; p.check = async () => ({ ok: vivas.includes(p.name), message: '<a href="//mau">x</a> & y' }); }
+  Date.now = () => relogio() + salto;
   try {
-    const { healthCheck } = require('../health');
-    for (let i = 0; i < 5 && !avisos.length; i++) await healthCheck();
-  } finally { axios.post = post; for (const p of sources.all()) p.check = antes[p.name]; }
-  assert.ok(avisos.length); assert.match(avisos[0], /&lt;a href/); assert.doesNotMatch(avisos[0], /<a /);
+    const { healthCheck, getHealthStatus } = require('../health');
+    const ciclos = async (n, quais) => { vivas = quais; for (let i = 0; i < n; i++) { await healthCheck(); salto += 5 * 60e3 + 1; } };
+    const todas = sources.all().map(p => p.name);
+    await ciclos(6, ['VixSrc']); assert.equal(getHealthStatus().status, 'degraded');
+    await ciclos(2, todas); assert.equal(getHealthStatus().status, 'ok');
+    await ciclos(1, []); await ciclos(1, ['VidRock']);
+    assert.equal(avisos.length, 0, 'uma fonte que cai e volta, ou uma falha geral breve, não avisa');
+    await ciclos(5, ['Internet Archive']);   // só tem filmes antigos: não conta
+    assert.equal(avisos.length, 1); assert.match(avisos[0], /Todas as fontes em baixo/);
+    assert.match(avisos[0], /&lt;a href/); assert.doesNotMatch(avisos[0], /<a /);
+    await ciclos(2, todas); assert.equal(avisos.length, 1, 'a recuperação também não');
+    await ciclos(3, []); assert.equal(avisos.length, 2, 'uma avaria nova volta a avisar');
+  } finally { Date.now = relogio; axios.post = post; for (const p of sources.all()) p.check = antes[p.name]; }
 });

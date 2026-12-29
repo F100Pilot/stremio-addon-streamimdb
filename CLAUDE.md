@@ -33,7 +33,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
 - `sub_fetch.js` — descarrega legendas e converte para WebVTT; `subtitles_os.js` — legendas externas
 - `langs.js` — línguas (639-1 por dentro, 639-2 para o Stremio); `tmdb.js` — IMDb → TMDB
 - `plays.js` — cronologia dos últimos arranques por leitor (sem IPs nem títulos) e uso da última hora
-- `health.js` — testa as fontes de 5 em 5 min até ao manifesto + alertas
+- `health.js` — testa as fontes de 5 em 5 min até ao manifesto. Só avisa (email, Telegram,
+  webhook) com **todas** as fontes em baixo há mais de 5 min; quedas e recuperações de uma não
 - `proxy_token.js` — tokens assinados com validade
 - `diag_geral.js`, `diag_probe.js` (medição de UM título), `diag_entrega.js` (localhost vs túnel)
 - `deploy/` — auto-deploy e avisos; `public/index.html` — página inicial
@@ -194,7 +195,7 @@ mais depressa do que são consumidos.
   (`STREAM_PREFER_LANG`) → factor → ordem original. Só reordena: **nada é
   escondido**; os lentos ficam no fim com "🐌 lenta" no título.
 - **Health check:** uma fonte cuja mediana (≥5 amostras, última hora) fique
-  abaixo de 1.0 marca o serviço como *degradado* com alerta "Fonte lenta". Tem
+  abaixo de 1.0 marca o serviço como *degradado* (sem aviso). Tem
   histerese (entra < 1.0, sai ≥ 1.2) para não oscilar. O mesmo se metade ou mais das
   medições falharem (sai abaixo de 30%): uma fonte pode dar manifesto e não dar vídeo. O `/health` expõe as
   fontes e os últimos 20 títulos medidos em `scraper.probe`.

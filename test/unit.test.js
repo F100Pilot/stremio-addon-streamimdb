@@ -293,26 +293,6 @@ test('play: uma procura que falhou há pouco repete-se, sem martelar a fonte', a
   } finally { vn.resolve = antes; Date.now = agora; }
 });
 
-test('health: um soluço do Vidlink não dá email; 3 falhas seguidas dão', async () => {
-  const axios = require('axios'), avisos = [];
-  process.env.ALERT_WEBHOOK = 'https://aviso/'; axios.post = async (_, b) => { avisos.push(b.text); };
-  const antes = web.get; let vivo = false;
-  web.get = async (u, o) => {
-    if (u.includes('vidlink.pro/api') && !vivo) return { status: 200, data: null };
-    if (u.includes('embed.beamcube.top/embed/')) return { status: 200, data: { available: true, imdb: 'tt0076759' } };
-    if (u.includes('fli.cx/api/play')) return { status: 200, data: { sources: [{ file: 'https://cdn.beam.test/m.m3u8', type: 'hls', height: 1080 }] } };
-    if (u.includes('fli.cx/api/subs')) return { status: 200, data: { tracks: [] } };
-    return antes(u, o);
-  };
-  const { healthCheck } = require('../health');
-  await healthCheck(); await healthCheck(); vivo = true; await healthCheck();
-  assert.equal(avisos.length, 0);
-  vivo = false; for (let i = 0; i < 5; i++) await healthCheck();
-  assert.equal(avisos.length, 1); assert.match(avisos[0], /Fonte em baixo/);
-  vivo = true; await healthCheck(); await healthCheck();
-  assert.equal(avisos.length, 2); assert.match(avisos[1], /reposta/);   // com o Internet Archive sempre em baixo
-});
-
 test('Beamcube: /api/play + /api/subs + check via tmdb→imdb', async () => {
   const d = require('../providers'), antes = web.get;
   const beam = d.get('Beamcube');
