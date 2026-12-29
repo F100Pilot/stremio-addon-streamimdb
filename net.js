@@ -85,4 +85,7 @@ function cdnHeaders(referer) {
   catch { return { 'User-Agent': UA }; }   // sem referer, ou inválido
 }
 
-module.exports = { web, isPrivate, hedged, cdnHeaders };
+// Uma playlist de um filme inteiro fica abaixo de 1 MB.
+const MAX_MANIFEST = 5 * 1024 * 1024;
+
+module.exports = { MAX_MANIFEST, web, isPrivate, hedged, cdnHeaders };

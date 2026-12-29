@@ -54,13 +54,16 @@ function watchDash(xml, base, id) {
   const d = /mediaPresentationDuration="PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?"/.exec(xml);
   const total = d ? (+d[1] || 0) * 3600 + (+d[2] || 0) * 60 + (+d[3] || 0) : 0;
   if (!total) return;
-  for (const [, rep, tpl] of xml.matchAll(/<Representation\b[^>]*?\bid="([^"]+)"[^>]*>[\s\S]*?(<SegmentTemplate\b[^>]*>)/g)) {
+  let rep = null;
+  for (const [tpl, tag] of xml.matchAll(/<(Representation|SegmentTemplate)\b[^<>]*>/g)) {   // tag a tag: o XML é de terceiros
+    if (tag === 'Representation') { rep = /\bid="([^"]+)"/.exec(tpl)?.[1]; continue; }
+    if (!rep) continue;
     const attr = k => new RegExp(`\\b${k}="([^"]+)"`).exec(tpl)?.[1];
     const each = +attr('duration') / (+attr('timescale') || 1), media = attr('media');
     if (!(each >= 0.5) || !media) continue;
     const first = +(attr('startNumber') || 1), last = first + Math.ceil(total / each) - 1;
     for (let n = last; n >= first && n > last - leadFor(total) / each; n--) {
-      const path = media.split('?')[0].replace('$RepresentationID$', rep)
+      const path = media.split('?')[0].replace('$RepresentationID$', () => rep)
         .replace(/\$Number(?:%0(\d+)d)?\$/, (_, w) => String(n).padStart(+w || 1, '0'));
       try { remember(new URL(path, base).href, id); } catch { /* ignora */ }
     }

@@ -60,6 +60,9 @@ e em que passo parou. `/health`: `segmentos` (o que a CDN de cada fonte responde
 - O repositório é público: nada de chaves, domínios ou emails novos nos ficheiros.
 - `/health` e `/plays` são públicos: sem títulos, IPs nem texto vindo de terceiros (esse
   fica no log).
+- Texto de fontes lê-se tag a tag (`[^<>]*`, `[^{}]*`), nunca com expressões que atravessem
+  o ficheiro (`[\s\S]*?`, `[^>]*…[^>]*`): 40 KB feitos à medida prendiam o servidor 29 s.
+  `test/seguranca.test.js` mede-o. Manifestos têm tecto (`MAX_MANIFEST`).
 
 ## Fontes
 Mostram-se **todas** as que resolverem: cada uma traz faixas diferentes. Título:

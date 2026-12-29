@@ -88,12 +88,26 @@ function capHlsVariants(body, max) {
   return out.join('\n');
 }
 
+// O XML é de terceiros: lê-se tag a tag (`[^<>]*`), sem expressões que atravessem o
+// ficheiro. Com elas, 40 KB feitos à medida prendiam o servidor 29 s (Dez/2026).
 function capDashRepresentations(xml, max) {
   if (!max) return xml;
-  const re = /<Representation\b[^>]*\bheight="(\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/Representation>)/g;
-  const heights = [...xml.matchAll(re)].map(m => +m[1]);
-  if (!heights.some(h => h <= max)) return xml;
-  return xml.replace(re, (m, h) => (+h > max ? '' : m));
+  const FIM = '</Representation>', blocos = [];
+  const re = /<Representation\b[^<>]*>/g;
+  for (let m; (m = re.exec(xml));) {
+    const h = /\bheight="(\d+)"/.exec(m[0])?.[1];
+    if (!h) continue;
+    if (!m[0].endsWith('/>')) {
+      const fim = xml.indexOf(FIM, re.lastIndex);
+      if (fim < 0) break;
+      re.lastIndex = fim + FIM.length;
+    }
+    blocos.push({ h: +h, de: m.index, ate: re.lastIndex });
+  }
+  if (!blocos.some(b => b.h <= max)) return xml;
+  let out = '', pos = 0;
+  for (const b of blocos) if (b.h > max) { out += xml.slice(pos, b.de); pos = b.ate; }
+  return out + xml.slice(pos);
 }
 
 // Reordena in loco as linhas que casam com `re`, sem mexer nas outras.
@@ -173,8 +187,11 @@ function rewriteMpd(xml, mpdUrl, ref, max) {
   // Android não a activa (o Nuvio activa). Marca-se como a língua pedida.
   const lang = process.env.DASH_AUDIO_LANG || 'en';
   return capDashRepresentations(xml, max || MAX_HEIGHT)
-    .replace(/(<AdaptationSet\b[^>]*contentType="audio"[^>]*\blang=")(und|)(")/g, `$1${lang}$3`)
-    .replace(/<AdaptationSet\b(?![^>]*\blang=)([^>]*contentType="audio"[^>]*)>/g, `<AdaptationSet lang="${lang}"$1>`)
+    .replace(/<AdaptationSet\b[^<>]*>/g, tag => {
+      if (!tag.includes('contentType="audio"')) return tag;
+      return /\blang=/.test(tag) ? tag.replace(/\blang="(?:und)?"/, () => `lang="${lang}"`)
+        : tag.replace('<AdaptationSet', () => `<AdaptationSet lang="${lang}"`);
+    })
     .replace(/\b(initialization|media|sourceURL)="([^"]+)"/g, (_, a, v) => `${a}="${fix(v)}"`)
     .replace(/<BaseURL>([^<]+)<\/BaseURL>/g, (_, v) => `<BaseURL>${fix(v.trim())}</BaseURL>`);
 }

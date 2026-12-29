@@ -11,7 +11,7 @@ const express = require('express');
 const compression = require('compression');
 const { getRouter } = require('stremio-addon-sdk');
 const addonInterface = require('./addon');
-const { web, hedged, cdnHeaders } = require('./net');
+const { web, hedged, cdnHeaders, MAX_MANIFEST } = require('./net');
 const { getStatus } = require('./scraper');
 const { startHealthChecks, getHealthStatus } = require('./health');
 const tokens = require('./proxy_token');
@@ -27,7 +27,8 @@ const acessos = require('./acessos');
 const app = express();
 app.disable('x-powered-by');
 // O que passa pelo proxy é de terceiros: o browser nunca deve adivinhar que é HTML.
-app.use((req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next(); });
+// E o endereço pode trazer a ACCESS_KEY: nunca segue para outros sites.
+app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
 
 // Gzip só para texto (manifestos, legendas, página inicial). O vídeo NUNCA passa
 // por aqui: já vem comprimido, e o gzip gastava CPU em cada segmento e trocava o
@@ -116,7 +117,7 @@ const HEDGE_MS = 1500;
 async function fetchText(url, referer, timeout, hedge = true) {
   const ask = signal => web.get(url, {
     headers: cdnHeaders(referer), timeout, responseType: 'text', transformResponse: x => x,
-    validateStatus: s => s < 500, signal,
+    validateStatus: s => s < 500, signal, maxContentLength: MAX_MANIFEST,
   });
   const r = await (hedge ? hedged(ask, HEDGE_MS) : ask());
   // URL final, depois de redirecções: as URIs relativas do manifesto (ex.: a chave
@@ -353,8 +354,8 @@ app.all('/sub/:token.vtt', async (req, res) => {
   const t = readToken(req, res, 'u');
   if (!t) return;
   try {
-    const r = await loadSubtitle(t.u, t.r, t.a);
-    if (r.status !== 200) return res.status(r.status).type('text/plain').send(`Subtitle error: ${r.why}`);
+    const r = await loadSubtitle(t.u, t.r, t.a, fontePorRef.get(origem(t.r)));
+    if (r.status !== 200) return res.status(r.status).type('text/plain').send(`Subtitle error: ${r.status}`);
     res.set('Content-Type', 'text/vtt; charset=utf-8');
     res.set('Cache-Control', 'public, max-age=3600');
     res.send(r.vtt);

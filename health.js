@@ -106,6 +106,9 @@ async function testAPI() {
   return r;
 }
 
+// As mensagens trazem texto das fontes, e os avisos saem em HTML.
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 // ── Alerting ──────────────────────────────────────────────────────────────────
 
 async function sendTelegram(text) {
@@ -174,7 +177,7 @@ async function healthCheck() {
       console.log('[health] ✓ FONTES RECUPERADAS');
       await sendAlert(
         '✅ <b>StreamIMDb — Fontes Recuperadas</b>',
-        `O serviço voltou a estar operacional após ${downSecs}s.\n<i>${result.message}</i>`,
+        `O serviço voltou a estar operacional após ${downSecs}s.\n<i>${esc(result.message)}</i>`,
       );
       downSince  = null;
       alertSent  = false;
@@ -191,8 +194,8 @@ async function healthCheck() {
             ? '⚠️ <b>StreamIMDb — Fonte lenta</b>'
             : '⚠️ <b>StreamIMDb — Fonte em baixo</b>',
           result.slow
-            ? `${result.message}\n<i>O serviço responde, mas o vídeo vai parar para carregar nestes títulos.</i>`
-            : `${result.message}\n<i>O serviço continua a funcionar, mas com menos fontes.</i>`,
+            ? `${esc(result.message)}\n<i>O serviço responde, mas o vídeo vai parar para carregar nestes títulos.</i>`
+            : `${esc(result.message)}\n<i>O serviço continua a funcionar, mas com menos fontes.</i>`,
         );
       }
       lastStatus = 'degraded';
@@ -201,7 +204,7 @@ async function healthCheck() {
       if (degradedAlert) {
         degradedAlert = false;
         console.log('[health] ✓ redundância reposta');
-        await sendAlert('✅ <b>StreamIMDb — Redundância reposta</b>', result.message);
+        await sendAlert('✅ <b>StreamIMDb — Redundância reposta</b>', esc(result.message));
       }
       lastStatus = 'ok';
     }
@@ -217,7 +220,7 @@ async function healthCheck() {
     if (!alertSent && downtimeMs > 5 * 60 * 1000) {
       await sendAlert(
         '🚨 <b>StreamIMDb — Fonte Indisponível</b>',
-        `Fonte inacessível há ${Math.floor(downtimeMs / 1000)}s.\n<i>${result.message}</i>`,
+        `Fonte inacessível há ${Math.floor(downtimeMs / 1000)}s.\n<i>${esc(result.message)}</i>`,
       );
       alertSent = true;
     }

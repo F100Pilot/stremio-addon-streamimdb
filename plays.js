@@ -9,6 +9,15 @@ const crypto = require('crypto');
 const MAX_PLAYS = 25;
 const MAX_STEPS = 24;
 const GAP_MS = 5 * 60 * 1000;
+// O /plays é público e o User-Agent é o que o visitante quiser: só saem nomes conhecidos.
+const LEITOR = /\b(Stremio|Nuvio|ExoPlayerLib|ExoPlayer|Media3|LibVLC|VLC|libmpv|mpv|Lavf|AppleCoreMedia|Infuse|Kodi|okhttp|Dalvik|Edg|Firefox|Chrome|Safari|curl|node|axios)(?:\/(\d[\d.]{0,15}))?/gi;
+const SISTEMA = /\b(Android(?: \d{1,2})?|Windows|iPhone|iPad|Apple ?TV|Mac OS X|Tizen|Web0S)\b/i;
+function leitor(ua) {
+  const s = String(ua || '').slice(0, 300);
+  const nomes = [...new Set([...s.matchAll(LEITOR)].map(([, n, v]) => (v ? `${n}/${v}` : n)))].slice(0, 3);
+  return [SISTEMA.exec(s)?.[1] || (/\bLinux\b/i.test(s) && 'Linux'), ...nomes].filter(Boolean).join(' · ') || (s ? 'outro' : '(sem)');
+}
+
 const salt = crypto.randomBytes(8);
 const plays = [];                 // do mais recente para o mais antigo
 
@@ -41,7 +50,7 @@ function middleware(req, res, next) {
   const agora = Date.now();
   const quem = who(req);
   leitores.set(quem, agora);
-  const ua = String(req.headers['user-agent'] || '(sem)').slice(0, 140);
+  const ua = leitor(req.headers['user-agent']);
   let play = plays.find(p => p.quem === quem && agora - p.ultimo < GAP_MS);
 
   // Um master (token sem `s`, a marca das sub-playlists) abre um arranque novo.
@@ -72,7 +81,7 @@ function middleware(req, res, next) {
     detalhe = `segmento ${play.vistos.indexOf(ficheiro) + 1}`;
   }
   const passo = { t: +((agora - play.inicio) / 1000).toFixed(1), m: req.method, rota, detalhe: detalhe.trim(), ua };
-  if (req.headers.range) passo.range = req.headers.range;
+  if (req.headers.range) passo.range = /^bytes=\d{0,15}-\d{0,15}$/.test(req.headers.range) ? req.headers.range : 'outro';
   play.passos.push(passo);
   // `finish` = enviado por inteiro; `close` sem ele = o leitor desligou a meio.
   res.on('close', () => {

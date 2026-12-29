@@ -13,24 +13,24 @@ const stats = { ok: 0, falhas: 0, porEstado: {}, ultimaFalha: null };
 
 // Sempre em bytes: em modo texto uma legenda Latin-1 perdia os acentos antes de
 // a podermos descodificar.
-async function download(url, referer, ua) {
+async function download(url, referer, ua, fonte = 'outra') {
   const res = await web.get(url, {
     // Só gzip: é o único que descomprimimos à mão.
     headers: { ...cdnHeaders(referer), ...(ua ? { 'User-Agent': ua } : {}), 'Accept-Encoding': 'gzip' },
     timeout: 15000, responseType: 'arraybuffer', decompress: false,
     maxContentLength: MAX_BYTES, validateStatus: s => s < 500,
   });
-  const k = `${new URL(url).hostname}: ${res.status}`;
-  if (stats.porEstado[k] || Object.keys(stats.porEstado).length < 40) stats.porEstado[k] = (stats.porEstado[k] || 0) + 1;
+  const k = `${fonte}: ${res.status}`;   // a fonte, nunca o servidor: o /health é público
+  stats.porEstado[k] = (stats.porEstado[k] || 0) + 1;
   let buf = Buffer.from(res.data || '');
   // Assinatura gzip (1f 8b): pode vir do Content-Encoding ou do próprio ficheiro.
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf, { maxOutputLength: MAX_TEXT });
   if (res.status === 200) { stats.ok++; return { status: 200, text: decode(buf) }; }
-  const why = buf.toString('utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const why = buf.toString('utf8', 0, 2000).replace(/<[^<>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
   console.log(`[proxy/sub] upstream ${res.status} para ${url.substring(0, 90)}: ${why}`);
   stats.falhas++;
   stats.ultimaFalha = { at: new Date().toISOString(), status: res.status };   // público: sem o texto de terceiros
-  return { status: res.status, why };
+  return { status: res.status };
 }
 
 // As legendas em português vêm muitas vezes em Latin-1/CP1252. Se não forem
@@ -55,16 +55,16 @@ function normalizeTimestamps(vtt) {
     }))).join('\n');
 }
 
-// → { status: 200, vtt } ou { status, why }
-async function loadSubtitle(url, referer, ua) {
-  let r = await download(url, referer, ua);
+// → { status: 200, vtt } ou { status }
+async function loadSubtitle(url, referer, ua, fonte) {
+  let r = await download(url, referer, ua, fonte);
   if (r.status !== 200) return r;
   // Faixas SUBTITLES do HLS: playlist → ficheiro .vtt.
   if (r.text.trimStart().startsWith('#EXTM3U')) {
     const seg = r.text.split('\n').map(l => l.trim()).find(l => l && !l.startsWith('#'));
-    if (!seg) return { status: 502, why: 'playlist de legenda vazia' };
+    if (!seg) return { status: 502 };
     url = new URL(seg, url).href;
-    r = await download(url, referer, ua);
+    r = await download(url, referer, ua, fonte);
     if (r.status !== 200) return r;
   }
   const vtt = /^\uFEFF?WEBVTT/.test(r.text) ? r.text : srtToVtt(r.text);

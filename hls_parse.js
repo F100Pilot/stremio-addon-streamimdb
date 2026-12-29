@@ -22,7 +22,7 @@ function parseMaster(body, base) {
 // Primeiros `n` segmentos, com a duração, e a chave AES. O init segment (#EXT-X-MAP)
 // fica de fora: não é vídeo a consumir.
 function parseMedia(body, base, n) {
-  const key = body.match(/#EXT-X-KEY:[^\n]*URI="([^"]+)"/)?.[1];
+  const key = body.match(/#EXT-X-KEY:[^\n#]*URI="([^"]+)"/)?.[1];
   const segs = [];
   let dur = 0;
   for (const raw of body.split('\n')) {

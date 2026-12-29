@@ -4,6 +4,7 @@
 // Para o ler, com os nomes: node acessos.js [quantas linhas]
 const fs = require('fs');
 const path = require('path');
+const tokens = require('./proxy_token');
 
 const FILE = process.env.ACESSOS_LOG || path.join(__dirname, 'acessos.log');   // *.log está no .gitignore
 const MAX_BYTES = 2e6;
@@ -31,13 +32,12 @@ function recusado(req) {
 function middleware(req, res, next) {
   const lista = /^\/stream\/[^/]+\/([^/]+)\.json$/.exec(req.path);
   if (lista) { try { anota('lista', 'aceite', decodeURIComponent(lista[1])); } catch { anota('lista', 'aceite'); } return next(); }
-  const video = /^\/(hls|dash|sg|seg|dseg)\/([^/.]+)/.exec(req.path);
+  const video = /^\/(hls|dash|sg|seg|dseg)\/([\w-]+\.[\w-]+|)/.exec(req.path);
   if (!video) return next();
   res.on('close', () => {
     const status = res.statusCode, abre = video[1] === 'hls' || video[1] === 'dash';
     if (!abre && status !== 400) return;   // os segmentos só interessam se forem recusados
-    let t = {};
-    try { t = JSON.parse(Buffer.from(video[2], 'base64url').toString()) || {}; } catch { /* forjado */ }
+    const t = tokens.read(video[2]).data || {};   // com outra assinatura, o título não é de fiar
     if (abre && status < 400 && (t.s || t.b)) return;   // sub-playlist, não é um arranque
     anota('vídeo', status < 400 ? 'aberto' : status === 400 ? 'recusado' : 'falhou', t.i);
   });

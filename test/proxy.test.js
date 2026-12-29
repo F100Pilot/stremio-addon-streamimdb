@@ -124,6 +124,13 @@ test('segmento inexistente → 502', async () => assert.equal((await get(seg(C +
 test('legendas: Latin-1, gz e SRT', async () => {
   for (const p of ['/latin1.srt', '/sub.gz']) assert.equal(await text(sub(C + p)), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nAjudá-la não é fácil\n');
 });
+test('legendas: o erro e o servidor da fonte não saem para fora', async () => {
+  const r = await get(sub(C + '/nao-ha'));
+  assert.equal(r.status, 404); assert.equal(r.buf.toString(), 'Subtitle error: 404');
+  assert.equal(r.h.get('referrer-policy'), 'no-referrer');
+  const { porEstado } = JSON.parse(await text(B + '/health')).health.legendas.ficheiros;
+  assert.ok(porEstado['outra: 404'] >= 1); assert.doesNotMatch(JSON.stringify(porEstado), /127\.0/);
+});
 test('um .gz que incha não enche a memória', async () => assert.equal((await get(sub(C + '/bomba.gz'))).status, 502));
 
 test('DASH: segmentos pelo /dseg, áudio em inglês, sem sair do permitido', async () => {
@@ -229,7 +236,7 @@ test('/health e página inicial, sem títulos vistos', async () => {
 });
 
 test('/plays e /health: segmentos numerados, códigos da CDN e uso, sem nada de fora', async () => {
-  const quem = { 'cf-connecting-ip': '203.0.113.9', 'user-agent': 'leitor-x' };
+  const quem = { 'cf-connecting-ip': '203.0.113.9', 'user-agent': 'Kodi/21.0 leitor-x' };
   const ir = u => get(u, quem);
   const m = (await ir(hls(C + '/playlist/1', { f: 'VixSrc' }))).buf.toString();
   const v = (await ir(m.split('\n').find(l => l.startsWith('http')))).buf.toString();
@@ -237,9 +244,9 @@ test('/plays e /health: segmentos numerados, códigos da CDN e uso, sem nada de 
   for (const s of [segs[0], segs[1], segs[0]]) await ir(s);
   await ir(seg(C + '/nao-ha'));
   const cru = await text(B + '/plays');
-  const p = JSON.parse(cru).find(x => x.passos[0].ua === 'leitor-x');
+  const p = JSON.parse(cru).find(x => x.passos[0].ua === 'Kodi/21.0');
   assert.deepEqual(p.passos.map(x => x.detalhe), ['MASTER', 'video 1080p', 'segmento 1', 'segmento 2', 'segmento 1', 'segmento 3']);
-  assert.doesNotMatch(cru, /127\.0\.0\.1|\.html|\/v\/|nao-ha|203\.0/);
+  assert.doesNotMatch(cru, /127\.0\.0\.1|\.html|\/v\/|nao-ha|203\.0|leitor-x/);
   const h = JSON.parse(await text(B + '/health'));
   assert.ok(h.segmentos.VixSrc.codigos['404'] >= 1); assert.ok(h.segmentos.VixSrc.falhados >= 1);
   assert.ok(h.uso.leitores >= 1);
@@ -302,6 +309,7 @@ test('registo privado de acessos: hora, título e resultado, sem IPs nem chave',
     await get(hls(C + '/playlist/1', { i: 'tt904:3:4', f: 'VixSrc' })); await get(hls(C + '/playlist/1', { i: 'tt904:3:4', f: 'VixSrc' }));
     const dseg = sign({ o: C, h: 'https://cdn', r: 'https://vidlink.pro/', i: 'tt905' });
     await get(`${B}/dseg/${dseg}/fora/x.m4s`); await get(`${B}/hls/forjado.m3u8`);
+    await get(`${B}/hls/${Buffer.from('{"u":"x","i":"tt907"}').toString('base64url')}.${'A'.repeat(43)}.m3u8`);
     await new Promise(r => setTimeout(r, 50));
     assert.deepEqual(linhas(), ['lista recusada tt901:1:2', 'lista recusada tt902', 'lista recusada ?', 'instalação recusada -', 'lista aceite ?',
       'vídeo aberto tt904:3:4', 'vídeo recusado tt905', 'vídeo recusado ?'], 'repetidos no mesmo minuto não contam');

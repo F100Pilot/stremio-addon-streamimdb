@@ -24,16 +24,16 @@ function extractSubsFromHtml(html, baseUrl) {
   };
 
   // 1. Objectos JSON com url + lang/label/language (vários formatos).
-  const objRe = /\{[^{}]*?["']?(?:url|file|src)["']?\s*:\s*["']([^"']+\.(?:vtt|srt)[^"']*)["'][^{}]*?\}/gi;
-  let m;
-  while ((m = objRe.exec(html))) {
-    const lang = m[0].match(/["']?(?:lang|language|label|name|srclang)["']?\s*:\s*["']([^"']+)["']/i)?.[1];
-    add(m[1], lang);
+  for (const [obj] of html.matchAll(/\{[^{}]{1,4000}\}/g)) {
+    const url = obj.match(/(?:url|file|src)["']?\s*:\s*["']([^"']+\.(?:vtt|srt)[^"']*)["']/i)?.[1];
+    if (!url) continue;
+    const lang = obj.match(/["']?(?:lang|language|label|name|srclang)["']?\s*:\s*["']([^"']+)["']/i)?.[1];
+    add(url, lang);
   }
 
   // 2. Fallback: quaisquer URLs .vtt/.srt soltas no HTML.
   const urlRe = /["'(]((?:https?:)?\/\/[^"'()\s]+\.(?:vtt|srt)(?:\?[^"'()\s]*)?)["')]/gi;
-  while ((m = urlRe.exec(html))) add(m[1], null);
+  for (const m of html.matchAll(urlRe)) add(m[1], null);
 
   const out = [...subs.values()];
   if (out.length) console.log(`[dc:vixsrc] ${out.length} legenda(s) extraída(s) do embed`);
@@ -86,9 +86,10 @@ let vixAllFailedAt = 0;     // para não insistir com todas em cada título
 let vixDiag = null;         // resumo da última tentativa (sem tokens) → /health
 
 function parseVixPage(html) {
-  const bloco = html.match(/masterPlaylist\s*=\s*\{[\s\S]*?params\s*:\s*\{([\s\S]*?)\}/)?.[1] || '';
+  const de = html.search(/masterPlaylist\s*=\s*\{/);
+  const bloco = de < 0 ? '' : html.slice(de, de + 20000).match(/params\s*:\s*\{([^}]*)\}/)?.[1] || '';
   const params = {};
-  for (const m of bloco.matchAll(/["']?([\w-]+)["']?\s*:\s*["']([^"']*)["']/g)) params[m[1]] = m[2];
+  for (const m of bloco.matchAll(/([\w-]{1,64})["']?\s*:\s*["']([^"']*)["']/g)) params[m[1]] = m[2];
   // Rede de segurança: a extracção antiga, se o bloco mudar de forma.
   if (!params.token)   params.token   = html.match(/token["']\s*:\s*["']([^"']+)/)?.[1];
   if (!params.expires) params.expires = html.match(/expires["']\s*:\s*["']([^"']+)/)?.[1];
@@ -207,4 +208,5 @@ module.exports = {
   formats: ['hls'],
   resolve: t => tryVixsrc(t.tmdbId, t.type, t.season, t.episode),
   check,
+  parseVixPage, extractSubsFromHtml,   // testes
 };
