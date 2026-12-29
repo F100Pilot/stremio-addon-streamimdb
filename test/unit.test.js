@@ -401,3 +401,40 @@ test('legendas externas: as que não abrem (401/403/404) não entram na lista', 
     assert.ok(!urls.some(u => /morta/.test(u)), 'nenhuma morta');
   } finally { web.get = antes; }
 });
+
+test('legendas: o teste de cada uma guarda-se; uma falha passageira não', async () => {
+  const { subtitleExists } = require('../sub_fetch'), antes = web.get, vezes = {};
+  web.get = async u => {
+    vezes[u] = (vezes[u] || 0) + 1;
+    if (u.endsWith('rede')) throw new Error('rede');
+    return { status: +u.split('/').pop() };
+  };
+  try {
+    const duas = async u => [await subtitleExists(u), await subtitleExists(u), vezes[u]];
+    assert.deepEqual(await duas('https://s.test/401'), [false, false, 1]);
+    assert.deepEqual(await duas('https://s.test/206'), [true, true, 1]);
+    assert.deepEqual(await duas('https://s.test/503'), [true, true, 2]);
+    assert.deepEqual(await duas('https://s.test/rede'), [true, true, 2]);
+    const agora = Date.now; Date.now = () => agora() + 11 * 60e3;
+    try { await subtitleExists('https://s.test/401'); } finally { Date.now = agora; }
+    assert.equal(vezes['https://s.test/401'], 2, 'passados 10 min testa-se outra vez');
+  } finally { web.get = antes; }
+});
+
+test('Beamcube: lento não segura a lista, e não aparece sem vídeo', async () => {
+  const d = require('../providers'), beam = d.get('Beamcube'), antes = {}, soft = beam.softMs, fetchAntes = global.fetch;
+  assert.ok(soft > 0 && soft <= 6000); assert.equal(beam.confirmed, true);
+  for (const p of d.all()) { antes[p.name] = p.resolve; p.resolve = async () => (p.name === 'VixSrc' ? [{ url: 'https://v/m', kind: 'hls', quality: '720p' }] : []); }
+  global.fetch = async () => ({ json: async () => ({ movie_results: [{ id: 1 }] }) });
+  const chave = process.env.TMDB_API_KEY; process.env.TMDB_API_KEY = 'x';
+  let entrega; beam.softMs = 50; beam.resolve = () => new Promise(r => { entrega = r; });
+  try {
+    const t0 = Date.now(), lista = await d.fetchSources('tt7700001', 'movie');
+    assert.ok(Date.now() - t0 < 1000); assert.deepEqual(lista.map(s => s.source), ['VixSrc']); assert.ok(lista.partial);
+    entrega([{ url: 'https://b/m', kind: 'hls', quality: '1080p' }]);
+    assert.deepEqual((await d.fetchSources('tt7700001', 'movie')).map(s => s.source), ['VixSrc', 'Beamcube'], 'aparece na lista seguinte');
+  } finally {
+    global.fetch = fetchAntes; beam.softMs = soft; for (const p of d.all()) p.resolve = antes[p.name];
+    if (chave === undefined) delete process.env.TMDB_API_KEY; else process.env.TMDB_API_KEY = chave;
+  }
+});

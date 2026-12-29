@@ -55,7 +55,7 @@ test('uma fonte que falhou volta a procurar-se aos 20s; a que não tem o título
   const relogio = Date.now; let salto = 0; Date.now = () => relogio() + salto;
   const orig = new Map(d.all().map(p => [p, p.resolve])), n = {};
   web.get = async () => ({ status: 404, data: '' });
-  const resposta = { VixSrc: [{ url: 'https://c/v', kind: 'hls', quality: '720p', referer: 'https://c/', subtitles: [], masterBody: M3U8 }], Vidlink: [], VidRock: [], VidNest: null };
+  const resposta = { VixSrc: [{ url: 'https://c/v', kind: 'hls', quality: '720p', referer: 'https://c/', subtitles: [], masterBody: M3U8 }], Vidlink: [], VidRock: [], Beamcube: [], VidNest: null };
   for (const p of d.all()) p.resolve = async () => { n[p.name] = (n[p.name] || 0) + 1; return resposta[p.name] ?? null; };
   try {
     const tem = async id => (await get('stream', 'movie', id)).streams.some(s => /VidNest/.test(s.title));

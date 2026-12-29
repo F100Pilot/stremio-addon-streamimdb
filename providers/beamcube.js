@@ -9,6 +9,7 @@ const { registo } = require('./passos');
 const API = 'https://fli.cx';
 const REF = 'https://embed.beamcube.top/';
 const TIMEOUT = parseInt(process.env.BEAMCUBE_TIMEOUT_MS, 10) || 12000;
+const SOFT_MS = parseInt(process.env.BEAMCUBE_SOFT_MS, 10) || 6000;   // a lista não espera mais do que isto
 // A Cloudflare do fli.cx recusa 403 à combinação Windows+Chrome do addon; uma UA
 // de Linux+Chrome (ou mobile, Firefox, Safari) passa.
 const BEAM_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -88,6 +89,9 @@ module.exports = {
   name: 'Beamcube',
   types: ['movie', 'series'],
   formats: ['hls'],
+  softMs: SOFT_MS,
+  confirmed: true,
+  insiste: false,
   referer: REF,
   async resolve(t) {
     const t0 = Date.now(), diag = {};

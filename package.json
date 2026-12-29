@@ -15,7 +15,7 @@
     "compression": "^1.7.4",
     "dotenv": "^16.6.1",
     "express": "^4.22.1",
-    "nodemailer": "^11.1.0",
+    "nodemailer": "^11.4.1",
     "stremio-addon-sdk": "^1.6.10"
   },
   "overrides": {

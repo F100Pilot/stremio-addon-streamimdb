@@ -125,7 +125,7 @@ converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardad
 `Beamcube`: nunca muda. A Cloudflare do `fli.cx` recusa (403) a UA Windows+Chrome do
 addon, tanto na API como nas legendas: o provider manda uma UA de Linux+Chrome, e as
 legendas levam-na no token (`a`) para o `/sub` a usar no fetch (o vídeo está noutra CDN
-e não precisa). As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
+e não precisa). Tem espera máxima (`BEAMCUBE_SOFT_MS`) e só aparece confirmada; não insiste.
 
 ### Repetição em segundo plano
 Quando uma fonte com `softMs` (Vidlink, VidNest) falha, `providers/index.js` repete a procura
@@ -166,7 +166,7 @@ encode diferente e as de uma não sincronizam com a outra. Primeiro as da própr
 OpenSubtitles tem protecção anti-robô desde Dez/2026 e não se contorna: o addon
 devolve endereços do `dl.opensubtitles.org`, que responde 401. Por isso cada legenda
 externa é testada (`subtitleExists`) antes de entrar na lista e as 401/403/404 caem —
-aparecem só as que mesmo abrem (`scraper.addExternalSubtitles`).
+aparecem só as que mesmo abrem (`scraper.addExternalSubtitles`). O resultado guarda-se 10 min.
 
 ## Medição de débito por título (`stream_probe.js`)
 Uma fonte pode **responder** e mesmo assim engasgar: em Out/2026 a API da
@@ -271,7 +271,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
 | `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
-| `BEAMCUBE_TIMEOUT_MS` | `12000` |
+| `BEAMCUBE_SOFT_MS` / `BEAMCUBE_TIMEOUT_MS` | `6000` / `12000` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |
 | `OPENSUBTITLES` / `_LANGS` / `_MAX` / `_TIMEOUT_MS` | ligado / `por,pob,eng` / `3` / `8000` |

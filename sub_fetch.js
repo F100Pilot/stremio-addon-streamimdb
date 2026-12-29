@@ -74,13 +74,22 @@ async function loadSubtitle(url, referer, ua, fonte) {
 // Há fontes que anunciam legendas já apagadas (Vidlink: 404 NoSuchKey) — a
 // faixa ficava seleccionada sem mostrar nada. Só um 4xx claro conta como morta;
 // lentidão ou erro de rede não chega para a esconder.
+// A resposta guarda-se 10 min: cada lista testava de novo as mesmas legendas.
+const LEMBRA_MS = 10 * 60 * 1000;
+const testadas = new Map();   // url → { abre, ate }
 async function subtitleExists(url, referer) {
+  const agora = Date.now(), t = testadas.get(url);
+  if (t?.ate > agora) return t.abre;
   try {
     const res = await web.get(url, {
       headers: { ...cdnHeaders(referer), Range: 'bytes=0-99' },
       timeout: 2000, responseType: 'arraybuffer', maxContentLength: MAX_BYTES, validateStatus: () => true,
     });
-    return ![401, 403, 404, 410].includes(res.status);
+    const abre = ![401, 403, 404, 410].includes(res.status);
+    if (abre && res.status >= 400) return true;   // 429, 5xx: passageiro, não se guarda
+    if (testadas.size >= 500) testadas.clear();
+    testadas.set(url, { abre, ate: agora + LEMBRA_MS });
+    return abre;
   } catch { return true; }
 }
 
