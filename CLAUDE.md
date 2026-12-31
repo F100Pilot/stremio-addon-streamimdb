@@ -121,9 +121,11 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
 `embed.beamcube.top` é a fachada pública do `fli.cx`: a API (`/api/play?id=tt...`) devolve
 o endereço do master HLS em claro, sem Turnstile nem cifra. Aceita o
 vídeo em `sources`/`source`/`streams`/`stream` e o campo `file`/`url`/`link`/`src`; se não houver
-HLS, o `/health` (`beamcube.recentes`) mostra a forma da resposta (só nomes de campos, sem URLs). Títulos que o
-`fli.cx` só tem por embed externo (`sources` vazio, `outside` só a contar players `kind:embed`) saem
-como "não tem": o `src` desses é uma página HTML de outro site, não um stream — não se resolve. Pelo IMDb id directo, sem
+HLS, o `/health` (`beamcube.recentes`) mostra a forma da resposta (só nomes de campos, sem URLs).
+Quando o `fli.cx` não tem vídeo próprio mas conta players `outside`, segue-se cada um: `/api/servers`
+→ página de embed → `.m3u8` (directo ou através de um iframe, até 2 saltos). O `referer` do stream é a
+origem do embed. Onde o player externo estiver atrás de Turnstile/Cloudflare não há volta (fica
+`challenge` no `/health`); onde for um player simples, dá vídeo. Nada disto expõe hosts ou URLs no `/health`. Pelo IMDb id directo, sem
 conversão TMDB para o vídeo. As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
 O `/health` (`beamcubeDiag`) usa a própria API deles (`/embed/{tipo}/{tmdb}.json`) para
 converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardados é
@@ -144,10 +146,12 @@ API pública, só filmes. A licença é declarada por quem carrega e **não é d
 `open-film-trust`, com a duração a bater certo com o TMDB. O MP4 vai directo para o leitor,
 sem proxy nem token. É `limited`: não conta para o estado do serviço nem para os alertas.
 
-### Já descartadas — não voltar a testar
-Turnstile/Cloudflare: streamimdb.me, primewire/primesrc, smashystream/anyembed,
-vidsrc.pm. Sem leitor (só anúncios): 2embed.cc/.skin, multiembed. Mortas: vaplayer,
-movie-web, vidsrc.in, Videasy (Cloudflare 403). O resolver por browser (Chromium) foi retirado em Dez/2026.
+### Histórico (sem sucesso até agora)
+Atrás de Turnstile/Cloudflare, sem forma conhecida de passar sem um browser real: streamimdb.me,
+primewire/primesrc, smashystream/anyembed, vidsrc.pm, Videasy (403). Sem leitor (só anúncios):
+2embed.cc/.skin, multiembed. Mortas: vaplayer, movie-web, vidsrc.in. O resolver por browser (Chromium)
+foi retirado em Dez/2026. Não são proibidas de testar — só não resultaram; o Beamcube, por exemplo, pode
+cair numa destas pelos seus players externos, e aí fica `challenge` no `/health`.
 
 ## Proxy
 - Tudo passa por nós (IP residencial, e as CDNs exigem Referer que o Stremio não manda).

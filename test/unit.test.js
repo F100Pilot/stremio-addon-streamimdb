@@ -454,3 +454,59 @@ test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', asy
   } finally { web.get = antes; }
 });
 
+
+test('Beamcube: segue o player externo até ao m3u8 (directo e via iframe); Turnstile falha', async () => {
+  const d = require('../providers'), beam = d.get('Beamcube'), antes = web.get;
+  const play = { status: 200, data: { sources: [], tracks: [], outside: 2 } };
+  const servers = srcs => ({ status: 200, data: { sources: srcs } });
+  const html = (s, h = {}) => ({ status: 200, headers: h, data: s });
+  const base = { imdbId: 'tt1', tmdbId: 9, type: 'movie' };
+
+  // 1. Directo: o 1.º embed tem Turnstile, o 2.º traz o file m3u8.
+  web.get = async u => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('/api/servers')) return servers([{ kind: 'embed', name: 'P1', src: 'https://ext1.test/e' }, { kind: 'embed', name: 'P2', src: 'https://ext2.test/e' }]);
+    if (u.startsWith('https://ext1.test')) return html('<html>Just a moment... cf-challenge</html>');
+    if (u.startsWith('https://ext2.test')) return html('<script>var p={file:"https://v.test/master.m3u8?t=1"}</script>');
+    if (u.includes('/api/play')) return play;
+    return { status: 404, data: {} };
+  };
+  try {
+    const r = await beam.resolve(base);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].url, 'https://v.test/master.m3u8?t=1');
+    assert.equal(r[0].referer, 'https://ext2.test/');
+    assert.equal(r[0].kind, 'hls');
+  } finally { web.get = antes; }
+
+  // 2. Via iframe: embed → iframe → página com o m3u8.
+  web.get = async u => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('/api/servers')) return servers([{ kind: 'embed', name: 'P1', src: 'https://a.test/e' }]);
+    if (u === 'https://a.test/e') return html('<iframe src="https://b.test/inner"></iframe>');
+    if (u === 'https://b.test/inner') return html('"source":"https://v.test/x.m3u8"');
+    if (u.includes('/api/play')) return play;
+    return { status: 404, data: {} };
+  };
+  try {
+    const r = await beam.resolve(base);
+    assert.equal(r[0].url, 'https://v.test/x.m3u8');
+    assert.equal(r[0].referer, 'https://b.test/');
+  } finally { web.get = antes; }
+
+  // 3. Só Turnstile: sai como "não tem", e o /health mostra 'challenge' sem hosts.
+  web.get = async u => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('/api/servers')) return servers([{ kind: 'embed', name: 'P1', src: 'https://secreta.test/e?token=Z' }]);
+    if (u.startsWith('https://secreta.test')) return html('<html>Checking your browser before accessing</html>');
+    if (u.includes('/api/play')) return play;
+    return { status: 404, data: {} };
+  };
+  try {
+    const r = await beam.resolve(base);
+    assert.deepEqual(r, []);
+    const passo = beam.stats().recentes[0].passo;
+    assert.match(passo, /challenge/);
+    assert.doesNotMatch(passo, /secreta|token|Z/);
+  } finally { web.get = antes; }
+});

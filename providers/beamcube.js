@@ -50,6 +50,74 @@ function forma(d, prof = 0) {
   return `{${parts.join(',')}}`;
 }
 
+// ── Players externos ──────────────────────────────────────────────────────────
+// Para alguns títulos o fli.cx não tem vídeo próprio: só lista players "outside"
+// (/api/servers), cada um uma página de embed de outro site. Seguimos essa página
+// até ao .m3u8 (directo, ou através de um iframe). Onde houver Turnstile/Cloudflare
+// não há volta; onde for um player simples, dá vídeo. Só nomes/tipos vão para o
+// /health — nunca hosts, URLs nem tokens.
+const palavra = v => (typeof v === 'string' && /^[\w .+-]{1,24}$/.test(v) ? v : typeof v);
+const srcDe = s => (s && (s.src || s.url || s.file || s.link || s.playlist)) || '';
+const CHALLENGE = /turnstile|challenge-platform|just a moment|checking your browser|cf-browser-verification/i;
+
+// Procura um URL de manifesto HLS no corpo (JSON embutido, JWPlayer, ou solto),
+// resolvendo barras escapadas (\/). Devolve o URL absoluto ou null.
+function acharM3u8(html, base) {
+  const pats = [
+    /["'](?:file|source|src|hls|url|playlist)["']?\s*:\s*["']([^"']+?\.m3u8[^"']*)["']/i,
+    /(https?:\\?\/\\?\/[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*)/i,
+  ];
+  for (const p of pats) {
+    const m = html.match(p);
+    if (m) { try { return new URL((m[1] || m[0]).replace(/\\\//g, '/'), base).href; } catch { /* ignora */ } }
+  }
+  return null;
+}
+
+// Segue uma página de embed até ao manifesto. `prof` limita os saltos de iframe.
+async function seguirEmbed(url, prof = 2) {
+  let r;
+  const origem = (() => { try { return new URL(url).origin + '/'; } catch { return REF; } })();
+  try {
+    r = await web.get(url, {
+      headers: { ...cdnHeaders(origem), 'User-Agent': BEAM_UA }, timeout: 6000,
+      responseType: 'text', transformResponse: x => x, validateStatus: () => true, maxContentLength: 4 * 1024 * 1024,
+    });
+  } catch (e) { return { resultado: String(e.code || 'erro') }; }
+  if (r.status !== 200) return { resultado: `http ${r.status}` };
+  const html = String(r.data || '');
+  if (CHALLENGE.test(html)) return { resultado: 'challenge' };
+  const m3 = acharM3u8(html, url);
+  if (m3) return { url: m3, referer: origem, resultado: 'm3u8' };
+  if (prof > 0) {
+    const ifr = html.match(/<iframe\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1];
+    if (ifr) {
+      try {
+        const sub = await seguirEmbed(new URL(ifr, url).href, prof - 1);
+        return sub.url ? sub : { resultado: `iframe→${sub.resultado}` };
+      } catch { /* ignora */ }
+    }
+  }
+  return { resultado: 'nada' };
+}
+
+// Pede a lista de servidores e tenta cada um até obter um manifesto.
+async function resolverExterno(t, diag) {
+  const sv = await web.get(`${API}/api/servers?${query(t)}`, { headers: HEADERS, timeout: 6000, validateStatus: () => true });
+  const lista = Array.isArray(sv.data?.sources) ? sv.data.sources : Array.isArray(sv.data) ? sv.data : [];
+  const resumo = [];
+  diag.extResumo = () => `ext[${sv.status}] ${resumo.join(' ')}`.trim();
+  for (const s of lista.slice(0, 3)) {
+    const src = srcDe(s);
+    const quem = palavra(s.kind) === 'string' ? palavra(s.name) : palavra(s.kind);
+    if (!/^https?:/i.test(src)) { resumo.push(`${quem}:sem-src`); continue; }
+    const got = await seguirEmbed(src);
+    resumo.push(`${quem}:${got.resultado}`);
+    if (got.url) return got;
+  }
+  return null;
+}
+
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
 async function tryBeamcube(t, diag = {}) {
   try {
@@ -68,8 +136,17 @@ async function tryBeamcube(t, diag = {}) {
     const ehHls = s => { const f = fich(s); return f && (s.type === 'hls' || s.kind === 'hls' || !s.type || /\.m3u8(\?|$)/i.test(f)); };
     const src = arr.filter(ehHls).sort((a, b) => (b.height || 0) - (a.height || 0))[0];
     if (!src) {
-      // Só a forma da resposta (nomes de campos e contagem), nunca o conteúdo: o /health é público.
-      diag.passo = `sem sources ${forma(res.data)}`;
+      // Sem vídeo próprio: segue-se o(s) player(es) externo(s) até ao manifesto.
+      if (Number(res.data.outside) > 0) {
+        const ext = await resolverExterno(t, diag);
+        if (ext?.url) {
+          diag.passo = 'externo ok';
+          console.log('[dc:beamcube] ✓ externo');
+          return [{ url: ext.url, kind: 'hls', quality: 'Auto', referer: ext.referer || REF, subtitles: await legendas }];
+        }
+      }
+      // Nada: só a forma da resposta (nomes de campos), nunca o conteúdo — o /health é público.
+      diag.passo = `sem sources ${forma(res.data)}${diag.extResumo ? ` ${diag.extResumo()}` : ''}`;
       return [];
     }
 
