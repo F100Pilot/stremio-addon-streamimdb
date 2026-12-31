@@ -10,7 +10,8 @@ const navegador = require('./browser');
 const API = 'https://fli.cx';
 const REF = 'https://embed.beamcube.top/';
 const TIMEOUT = parseInt(process.env.BEAMCUBE_TIMEOUT_MS, 10) || 12000;
-const SOFT_MS = parseInt(process.env.BEAMCUBE_SOFT_MS, 10) || 6000;   // a lista não espera mais do que isto
+// 10 s: com o resolver por browser, uma procura que acaba em ~6 s falhava a lista por pouco.
+const SOFT_MS = parseInt(process.env.BEAMCUBE_SOFT_MS, 10) || 10000;
 // A Cloudflare do fli.cx recusa 403 à combinação Windows+Chrome do addon; uma UA
 // de Linux+Chrome (ou mobile, Firefox, Safari) passa.
 const BEAM_UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -191,7 +192,8 @@ async function tryBeamcube(t, diag = {}) {
         if (ext?.url) {
           diag.passo = 'externo ok';
           console.log('[dc:beamcube] ✓ externo');
-          return [{ url: ext.url, kind: 'hls', quality: 'Auto', referer: ext.referer || REF, subtitles: await legendas }];
+          // `efemero`: o endereço do browser é de uso único — não se mede (ver stream_probe.js).
+          return [{ url: ext.url, kind: 'hls', quality: 'Auto', referer: ext.referer || REF, efemero: true, subtitles: await legendas }];
         }
       }
       // Nada: só a forma da resposta (nomes de campos), nunca o conteúdo — o /health é público.

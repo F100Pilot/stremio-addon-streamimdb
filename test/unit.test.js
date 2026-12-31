@@ -404,7 +404,7 @@ test('legendas: o teste de cada uma guarda-se; uma falha passageira não', async
 
 test('Beamcube: lento não segura a lista, e não aparece sem vídeo', async () => {
   const d = require('../providers'), beam = d.get('Beamcube'), antes = {}, soft = beam.softMs, fetchAntes = global.fetch;
-  assert.ok(soft > 0 && soft <= 6000); assert.equal(beam.confirmed, true);
+  assert.ok(soft > 0 && soft <= 10000); assert.equal(beam.confirmed, true);
   for (const p of d.all()) { antes[p.name] = p.resolve; p.resolve = async () => (p.name === 'VixSrc' ? [{ url: 'https://v/m', kind: 'hls', quality: '720p' }] : []); }
   global.fetch = async () => ({ json: async () => ({ movie_results: [{ id: 1 }] }) });
   const chave = process.env.TMDB_API_KEY; process.env.TMDB_API_KEY = 'x';

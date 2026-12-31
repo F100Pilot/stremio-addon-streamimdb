@@ -111,6 +111,11 @@ async function probeOne(s) {
   // Um MP4 vai directo da origem para o leitor: não passa por este servidor.
   if (s.kind === 'dash' || s.kind === 'file') return { klass: null, factor: null, reason: `${s.kind} não medido`, ms: 0 };
 
+  // Endereço efémero (resolvido por browser): é de uso único e morre em segundos — a
+  // medição apanhava sempre 404 e punha "✗ falhou" num stream que abre bem (o play
+  // renova a fonte, ver openMaster). Não se mede nem conta para as estatísticas.
+  if (s.efemero) return { klass: null, factor: null, reason: 'endereço efémero', ms: 0 };
+
   // O master que a fonte acabou de ler serve (o scraper apaga-o a seguir).
   const m = s.masterBody ? { status: 200, body: s.masterBody } : await getText(s.url, referer, deadline);
   if (m.status !== 200) return falha(`master ${m.status ? `HTTP ${m.status}` : (m.reason || 'sem resposta')}`);

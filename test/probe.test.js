@@ -20,3 +20,14 @@ test('uma fonte cujas medições falham conta como problema, e recupera', async 
   assert.deepEqual(slowSources(), []); assert.equal(probeStats().sources.F.samples, 12);
   assert.doesNotMatch(JSON.stringify(probeStats()), /tt1/);
 });
+
+test('um endereço efémero (resolvido por browser) não é medido nem conta como falha', async () => {
+  const { probeStreams, probeStats, orderStreams } = require('../stream_probe');
+  const s = { url: 'https://x.test/m.m3u8', kind: 'hls', referer: 'https://e.test/', efemero: true, source: 'Beamcube' };
+  await probeStreams([s], 'tt1');
+  assert.equal(s.probe.klass, null, 'sem rótulo de lento/falhou');
+  assert.match(s.probe.reason, /efémero/);
+  const st = probeStats().sources.Beamcube;
+  assert.ok(!st || st.errors === 0, 'não entra nas estatísticas como erro');
+  assert.deepEqual(orderStreams([s]), [s]);
+});

@@ -299,7 +299,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
 | `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `10000` / `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
-| `BEAMCUBE_SOFT_MS` / `BEAMCUBE_TIMEOUT_MS` | `6000` / `12000` |
+| `BEAMCUBE_SOFT_MS` / `BEAMCUBE_TIMEOUT_MS` | `10000` / `12000` |
 | `BROWSER_RESOLVER` / `BROWSER_TIMEOUT_MS` / `BROWSER_IDLE_MS` | ligado se houver Chromium / `20000` / `60000` |
 | `CHROMIUM_PATH` | procura `/usr/bin/chromium`, `chromium-browser`, `google-chrome` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
