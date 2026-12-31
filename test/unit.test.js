@@ -453,3 +453,28 @@ test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', asy
     assert.doesNotMatch(f2, /outro-site|example|embed/);
   } finally { web.get = antes; }
 });
+
+test('Beamcube: com players "outside" e sem vídeo próprio, sonda caminhos e regista só a forma', async () => {
+  const d = require('../providers'), beam = d.get('Beamcube'), antes = web.get;
+  web.get = async (u) => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('server=1')) return { status: 200, data: { sources: [{ file: 'https://cdn/s1.m3u8', type: 'hls', height: 1080 }] } };
+    if (u.includes('/api/sources')) return { status: 404, data: 'not found' };
+    if (/\/embed\/movie\/\d+$/.test(u)) return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, data: '<script>fetch("https://secret-host.example/play?token=ABC123");var e="/api/play";var s="/api/servers"</script>' };
+    if (u.includes('/api/play?')) return { status: 200, data: { sources: [], tracks: [], outside: 3 } };   // o pedido principal
+    return { status: 404, data: {} };
+  };
+  try {
+    const r = await beam.resolve({ imdbId: 'tt1', tmdbId: 99, type: 'movie' });
+    assert.deepEqual(r, [], 'o título continua a sair como "não tem" na lista');
+    await new Promise(res => setTimeout(res, 60));   // a sonda corre em segundo plano
+    const s = beam.stats().sonda;
+    assert.equal(s.n, 3);
+    const porLabel = Object.fromEntries(s.tentativas.map(t => [t.label, t]));
+    assert.match(porLabel.server1.shape, /sources\[1\]\{file/, 'descobre a chamada que traz o vídeo');
+    assert.equal(porLabel.sources.status, 404);
+    assert.match(porLabel.embed.shape, /text\/html.*\/api\/play.*\/api\/servers/, 'extrai nomes de caminhos do HTML');
+    const tudo = JSON.stringify(s);
+    assert.doesNotMatch(tudo, /secret-host|token|ABC123|cdn/, 'nunca hosts, tokens nem URLs');
+  } finally { web.get = antes; }
+});

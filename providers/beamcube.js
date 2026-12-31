@@ -50,6 +50,44 @@ function forma(d, prof = 0) {
   return `{${parts.join(',')}}`;
 }
 
+// Sondagem de diagnóstico: quando a API não dá vídeo próprio mas conta players
+// "outside", tenta-se descobrir qual é a chamada que os traz. Só corre no servidor
+// (que alcança o fli.cx), uma vez por título a cada 10 min, e regista no /health
+// apenas o caminho tentado (escolhido por nós), o status e a FORMA da resposta —
+// nunca valores, URLs, hosts ou texto de terceiros.
+const sondados = new Map();
+async function sonda1(label, url) {
+  try {
+    const r = await web.get(url, { headers: HEADERS, timeout: 4000, validateStatus: () => true });
+    const ct = String(r.headers?.['content-type'] || '').split(';')[0];
+    if (r.data && typeof r.data === 'object') return { label, status: r.status, shape: forma(r.data) };
+    const txt = String(r.data || '');
+    // De HTML/JS só se tiram nomes de caminhos de API (identificadores de código), nada de hosts nem queries.
+    const paths = [...new Set(txt.match(/\/api\/[\w/]{1,40}/g) || [])].slice(0, 10).join(' ');
+    return { label, status: r.status, shape: `${ct} ${txt.length}b${paths ? ` ${paths}` : ''}` };
+  } catch (e) { return { label, status: e.code || 'erro' }; }
+}
+function sondaOutside(t, n) {
+  const id = `${t.imdbId}:${t.season || ''}:${t.episode || ''}`;
+  if (Date.now() - (sondados.get(id) || 0) < 10 * 60 * 1000) return;
+  sondados.set(id, Date.now());
+  if (sondados.size > 50) sondados.clear();
+  const q = query(t);
+  const emb = t.tmdbId ? (t.type === 'series' ? `embed/tv/${t.tmdbId}/${t.season}/${t.episode}` : `embed/movie/${t.tmdbId}`) : null;
+  const tentativas = [
+    ['server1', `${API}/api/play?${q}&server=1`],
+    ['index0', `${API}/api/play?${q}&index=0`],
+    ['sources', `${API}/api/sources?${q}`],
+    ['servers', `${API}/api/servers?${q}`],
+    ['outside', `${API}/api/outside?${q}`],
+    ...(emb ? [['embed', `${REF}${emb}`], ['embedjson', `${REF}${emb}.json`]] : []),
+  ].slice(0, 7);
+  // Em segundo plano: não segura a lista (que já saiu sem o Beamcube).
+  Promise.all(tentativas.map(([l, u]) => sonda1(l, u)))
+    .then(r => { stats.sonda = { n, at: new Date().toISOString(), tentativas: r }; })
+    .catch(() => {});
+}
+
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
 async function tryBeamcube(t, diag = {}) {
   try {
@@ -70,6 +108,9 @@ async function tryBeamcube(t, diag = {}) {
     if (!src) {
       // Só a forma da resposta (nomes de campos e contagem), nunca o conteúdo: o /health é público.
       diag.passo = `sem sources ${forma(res.data)}`;
+      // Há players "outside" mas nenhum vídeo próprio: sonda-se como chegar a eles.
+      const n = Number(res.data.outside) || 0;
+      if (n > 0) sondaOutside(t, n);
       return [];
     }
 
