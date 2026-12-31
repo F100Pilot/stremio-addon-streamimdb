@@ -40,13 +40,13 @@ async function fetchSubtitles(t) {
 // Resumo estrutural de uma resposta JSON, para o /health: só nomes de campos (palavras
 // curtas) e contagens, nunca valores — sem títulos, URLs nem texto de terceiros.
 function forma(d, prof = 0) {
-  if (Array.isArray(d)) return `[${d.length}]` + (d.length && prof < 2 ? forma(d[0], prof + 1) : '');
+  if (Array.isArray(d)) return `[${d.length}]` + (d.length && prof < 3 ? forma(d[0], prof + 1) : '');
   if (d === null) return ':null';
   // Para uma string classifica-se só o formato (m3u8/mp4/url), nunca o host nem o caminho.
   if (typeof d === 'string') return /\.m3u8(\?|$)/i.test(d) ? ':m3u8' : /\.mp4(\?|$)/i.test(d) ? ':mp4' : /^https?:/i.test(d) ? ':url' : ':str';
   if (typeof d !== 'object') return `:${typeof d}`;
   const parts = Object.keys(d).filter(k => /^\w{1,20}$/.test(k)).slice(0, 10)
-    .map(k => k + (prof < 2 ? forma(d[k], prof + 1) : ''));
+    .map(k => k + (prof < 3 ? forma(d[k], prof + 1) : ''));
   return `{${parts.join(',')}}`;
 }
 

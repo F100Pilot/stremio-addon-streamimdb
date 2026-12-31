@@ -441,8 +441,8 @@ test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', asy
     r = await beam.resolve({ imdbId: 'tt1', type: 'movie' });
     assert.deepEqual(r, []);
     const forma = beam.stats().recentes[0].passo;
-    assert.match(forma, /^sem sources \{sources\[1\]\{file,type,height\},meta\{\}\}$/);
-    assert.doesNotMatch(forma, /cdn|mp4|http/);
+    assert.match(forma, /^sem sources \{sources\[1\]\{file:mp4,type:str,height:number\},meta\{\}\}$/);
+    assert.doesNotMatch(forma, /cdn|:\/\/|\.mp4|\.m3u8/);   // a etiqueta :mp4 é formato, não valor
 
     // `outside` ao 1.º nível é classificado pelo formato, sem o valor (o caso real do utilizador).
     web.get = async u => u.includes('/api/subs') ? { status: 200, data: { tracks: [] } }
