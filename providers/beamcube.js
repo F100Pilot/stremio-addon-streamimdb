@@ -56,36 +56,49 @@ function forma(d, prof = 0) {
 // apenas o caminho tentado (escolhido por nós), o status e a FORMA da resposta —
 // nunca valores, URLs, hosts ou texto de terceiros.
 const sondados = new Map();
-async function sonda1(label, url) {
+const palavra = (v, re = /^[\w .-]{1,24}$/) => (typeof v === 'string' && re.test(v) ? v : typeof v);
+const srcDe = s => s && (s.src || s.url || s.file || s.link || s.playlist || '');
+
+// Assinatura da resposta de um `src`: diz se é manifesto, embed ou outra coisa, sem
+// o corpo, o host nem a URL — só status, content-type e o tipo pelo início do corpo.
+async function assinatura(url) {
   try {
-    const r = await web.get(url, { headers: HEADERS, timeout: 4000, validateStatus: () => true });
+    const r = await web.get(url, {
+      headers: { ...cdnHeaders(REF), 'User-Agent': BEAM_UA }, timeout: 5000,
+      responseType: 'text', transformResponse: x => x, validateStatus: () => true, maxContentLength: 2 * 1024 * 1024,
+    });
+    const b = String(r.data || '').trimStart().slice(0, 300);
     const ct = String(r.headers?.['content-type'] || '').split(';')[0];
-    if (r.data && typeof r.data === 'object') return { label, status: r.status, shape: forma(r.data) };
-    const txt = String(r.data || '');
-    // De HTML/JS só se tiram nomes de caminhos de API (identificadores de código), nada de hosts nem queries.
-    const paths = [...new Set(txt.match(/\/api\/[\w/]{1,40}/g) || [])].slice(0, 10).join(' ');
-    return { label, status: r.status, shape: `${ct} ${txt.length}b${paths ? ` ${paths}` : ''}` };
-  } catch (e) { return { label, status: e.code || 'erro' }; }
+    const tipo = /^#EXTM3U/.test(b) ? 'hls' : /^(<MPD|<\?xml)/.test(b) ? 'dash'
+      : /^<(!doctype|html)/i.test(b) ? 'html' : /^[{[]/.test(b) ? 'json' : 'outro';
+    return `${r.status} ${ct || '?'} ${tipo}`;
+  } catch (e) { return String(e.code || 'erro'); }
 }
+
+// Quando há players "outside" mas nenhum vídeo próprio: pede-se a lista de servidores
+// (/api/servers) e, para cada um, vê-se o que o seu `src` devolve. Assim sabe-se se é um
+// manifesto directo (que se pode ligar) ou um embed de outro site (que não compensa).
+// Corre só no servidor, uma vez por título a cada 10 min, e regista no /health apenas
+// tipos e assinaturas — nunca URLs, hosts, tokens nem títulos.
 function sondaOutside(t, n) {
   const id = `${t.imdbId}:${t.season || ''}:${t.episode || ''}`;
   if (Date.now() - (sondados.get(id) || 0) < 10 * 60 * 1000) return;
   sondados.set(id, Date.now());
   if (sondados.size > 50) sondados.clear();
-  const q = query(t);
-  const emb = t.tmdbId ? (t.type === 'series' ? `embed/tv/${t.tmdbId}/${t.season}/${t.episode}` : `embed/movie/${t.tmdbId}`) : null;
-  const tentativas = [
-    ['server1', `${API}/api/play?${q}&server=1`],
-    ['index0', `${API}/api/play?${q}&index=0`],
-    ['sources', `${API}/api/sources?${q}`],
-    ['servers', `${API}/api/servers?${q}`],
-    ['outside', `${API}/api/outside?${q}`],
-    ...(emb ? [['embed', `${REF}${emb}`], ['embedjson', `${REF}${emb}.json`]] : []),
-  ].slice(0, 7);
-  // Em segundo plano: não segura a lista (que já saiu sem o Beamcube).
-  Promise.all(tentativas.map(([l, u]) => sonda1(l, u)))
-    .then(r => { stats.sonda = { n, at: new Date().toISOString(), tentativas: r }; })
-    .catch(() => {});
+  (async () => {
+    const sv = await web.get(`${API}/api/servers?${query(t)}`, { headers: HEADERS, timeout: 5000, validateStatus: () => true });
+    const lista = Array.isArray(sv.data?.sources) ? sv.data.sources : Array.isArray(sv.data) ? sv.data : [];
+    const servidores = [];
+    for (const s of lista.slice(0, 4)) {
+      const src = srcDe(s);
+      const fmt = /\.m3u8(\?|$)/i.test(src) ? 'm3u8' : /\.mp4(\?|$)/i.test(src) ? 'mp4' : /^https?:/i.test(src) ? 'url' : '?';
+      servidores.push({
+        kind: palavra(s.kind), name: palavra(s.name), group: palavra(s.group),
+        srcFmt: fmt, resp: /^https?:/i.test(src) ? await assinatura(src) : 'sem src',
+      });
+    }
+    stats.sonda = { n, at: new Date().toISOString(), serversStatus: sv.status, servidores };
+  })().catch(e => { stats.sonda = { n, at: new Date().toISOString(), erro: e.code || e.message }; });
 }
 
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
