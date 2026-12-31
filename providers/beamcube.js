@@ -110,11 +110,32 @@ async function seguirEmbed(url, prof = 2) {
     if (ifr) {
       try {
         const sub = await seguirEmbed(new URL(ifr, url).href, prof - 1);
-        return sub.url ? sub : { resultado: `iframe→${sub.resultado}` };
+        if (sub.url) return sub;
       } catch { /* ignora */ }
     }
   }
-  return { resultado: `nada(${pistas(html)})` };
+  // O vídeo pode ser montado por um script ou por um endpoint que a página chama
+  // (ex.: /api/script). Seguem-se os recursos da MESMA origem e procura-se lá o m3u8.
+  let hint = pistas(html);
+  const origemUrl = origem.replace(/\/$/, '');
+  const extras = new Set();
+  for (const m of html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)) extras.add(m[1]);
+  for (const m of html.matchAll(/["'`](\/(?:api|source|stream|playlist|get[\w-]*|e)[\w/.?=&-]{0,48})["'`]/gi)) extras.add(m[1]);
+  for (const e of [...extras].slice(0, 5)) {
+    let eu; try { eu = new URL(e, url); } catch { continue; }
+    if (eu.origin !== origemUrl) continue;   // só a mesma origem: nada de saltar para fora
+    try {
+      const rr = await web.get(eu.href, {
+        headers: { ...cdnHeaders(origem), 'User-Agent': BEAM_UA, Accept: '*/*' }, timeout: 5000,
+        responseType: 'text', transformResponse: x => x, validateStatus: () => true, maxContentLength: 4 * 1024 * 1024,
+      });
+      const corpo = String(rr.data || '');
+      const m = acharM3u8(corpo, eu.href);
+      if (m) return { url: m, referer: origem, resultado: 'm3u8(recurso)' };
+      hint += ` ${eu.pathname.slice(0, 24)}:${pistas(corpo)}`;   // só o caminho, nunca o host
+    } catch { /* ignora */ }
+  }
+  return { resultado: `nada(${hint})` };
 }
 
 // Pede a lista de servidores e tenta cada um até obter um manifesto.

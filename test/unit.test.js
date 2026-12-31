@@ -524,4 +524,22 @@ test('Beamcube: segue o player externo até ao m3u8 (directo e via iframe); Turn
     assert.match(passo, /nada\(/); assert.match(passo, /jwplayer/); assert.match(passo, /\/api\/getSources/); assert.match(passo, /b64/);
     assert.doesNotMatch(passo, /host-secreto|TOK|\?k=/);
   } finally { web.get = antes; }
+
+
+  // 5. O m3u8 está num recurso da mesma origem (ex.: /api/script), não no HTML.
+  web.get = async u => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('/api/servers')) return servers([{ kind: 'embed', name: 'P1', src: 'https://p.test/e' }]);
+    if (u === 'https://p.test/e') return html('<html><script src="/api/script"></script></html>');
+    if (u === 'https://p.test/api/script') return html('var s={file:"https://v.test/final.m3u8"}');
+    if (u === 'https://outra.test/x') return html('var s={file:"https://v.test/NAO.m3u8"}');   // outra origem: ignorada
+    if (u.includes('/api/play')) return play;
+    return { status: 404, data: {} };
+  };
+  try {
+    const r = await beam.resolve(base);
+    assert.equal(r.length, 1, 'segue o recurso da mesma origem até ao m3u8');
+    assert.equal(r[0].url, 'https://v.test/final.m3u8');
+    assert.equal(r[0].referer, 'https://p.test/');
+  } finally { web.get = antes; }
 });
