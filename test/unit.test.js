@@ -441,7 +441,7 @@ test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', asy
     r = await beam.resolve({ imdbId: 'tt1', type: 'movie' });
     assert.deepEqual(r, []);
     const forma = beam.stats().recentes[0].passo;
-    assert.match(forma, /^sem sources \{sources,meta\}\[1\] src\{file,type,height\}$/);
+    assert.match(forma, /^sem sources \{sources\[1\]\{file,type,height\},meta\{\}\}$/);
     assert.doesNotMatch(forma, /cdn|mp4|http/);
   } finally { web.get = antes; }
 });

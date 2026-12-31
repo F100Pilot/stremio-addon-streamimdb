@@ -40,11 +40,11 @@ async function fetchSubtitles(t) {
 // Resumo estrutural de uma resposta JSON, para o /health: só nomes de campos (palavras
 // curtas) e contagens, nunca valores — sem títulos, URLs nem texto de terceiros.
 function forma(d, prof = 0) {
-  if (!d || typeof d !== 'object') return Array.isArray(d) ? '[]' : typeof d;
-  const arr = d.sources || d.source || d.streams || d.stream;
-  const keys = Object.keys(d).filter(k => /^\w{1,20}$/.test(k)).slice(0, 8).join(',');
-  const src = prof === 0 && Array.isArray(arr) && arr[0] ? ` src${forma(arr[0], 1)}` : '';
-  return `{${keys}}${Array.isArray(arr) ? `[${arr.length}]` : ''}${src}`;
+  if (Array.isArray(d)) return `[${d.length}]` + (d.length && prof < 2 ? forma(d[0], prof + 1) : '');
+  if (!d || typeof d !== 'object') return '';
+  const parts = Object.keys(d).filter(k => /^\w{1,20}$/.test(k)).slice(0, 10)
+    .map(k => k + (prof < 2 ? forma(d[k], prof + 1) : ''));
+  return `{${parts.join(',')}}`;
 }
 
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
