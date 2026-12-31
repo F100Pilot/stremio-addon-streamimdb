@@ -264,7 +264,7 @@ test('VidNest: decide pelo conteúdo, nunca entrega um MP4 directo, e não segur
 
   // Lenta demais: fica de fora (nunca uma entrada ⏳ que pode não ter vídeo) e aparece
   // quando a lista se pede de novo.
-  assert.equal(vn.softMs, 6000); assert.equal(d.get('VidRock').softMs, 6000);
+  assert.equal(vn.softMs, 6000); assert.equal(d.get('VidRock').softMs, 10000);
   vn.softMs = 1000; demora = 2500; const t0 = Date.now();
   const nomes = async id => (await d.fetchSources(id, 'movie')).filter(x => x.source === 'VidNest').map(x => x.quality);
   assert.deepEqual(await nomes('tt51'), []);

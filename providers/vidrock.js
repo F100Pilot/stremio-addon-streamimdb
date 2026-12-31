@@ -113,7 +113,7 @@ module.exports = {
   referer: REF,
   insiste: false,   // o que recusa continua recusado: 0 de 10 títulos recuperados (Dez/2026)
   segmentType: 'video/MP2T',   // a CDN diz audio/ogg, video/webm, video/mp4… e é sempre TS
-  softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 6000,
+  softMs: parseInt(process.env.VIDROCK_SOFT_MS, 10) || 10000,   // encontra o vídeo em ~8 s (Dez/2026)
   confirmed: true,
   async resolve(t) {
     const t0 = Date.now(), diag = {};

@@ -270,7 +270,7 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDLINK_SOFT_MS` / `VIDLINK_TIMEOUT_MS` | `2000` / `30000` |
 | `VIDLINK_PROXY` / `VIDLINK_PLAYBACK_ENV` | ver `providers/vidlink.js` |
 | `VIDROCK_KEY` / `VIDNEST_SECRET` / `VIDNEST_API` | as de Dez/2026, no código |
-| `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `6000` |
+| `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `10000` / `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
 | `BEAMCUBE_SOFT_MS` / `BEAMCUBE_TIMEOUT_MS` | `6000` / `12000` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
