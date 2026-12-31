@@ -16,7 +16,8 @@
     "dotenv": "^16.6.1",
     "express": "^4.22.1",
     "nodemailer": "^11.4.1",
-    "stremio-addon-sdk": "^1.6.10"
+    "stremio-addon-sdk": "^1.6.10",
+    "playwright": "^1.63.0"
   },
   "overrides": {
     "path-to-regexp": "^0.1.13",

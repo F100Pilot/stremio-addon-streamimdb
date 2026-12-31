@@ -20,6 +20,8 @@ Reiniciar: `pm2 restart stremio-addon --update-env`
   Ler: `node acessos.js 50`
 - `addon.js` — manifesto Stremio + handler de streams (valida o id)
 - `scraper.js` — lista por título: fontes, legendas, medição, cache, sobrecarga
+- `providers/browser.js` — resolver por browser (Chromium headless), último recurso dos players
+  externos; recusa IPs privados em cada pedido
 - `providers/` — um ficheiro por fonte (`vixsrc.js`, `vidlink.js`, `vidrock.js`, `vidnest.js`,
   `beamcube.js`, `archive.js`); `index.js` tem o contrato, o registo e a procura em todas. Partilhados:
   `manifest.js` (ler o manifesto), `quality.js` (alturas), `gcm.js` (AES-GCM),
@@ -124,8 +126,8 @@ vídeo em `sources`/`source`/`streams`/`stream` e o campo `file`/`url`/`link`/`s
 HLS, o `/health` (`beamcube.recentes`) mostra a forma da resposta (só nomes de campos, sem URLs).
 Quando o `fli.cx` não tem vídeo próprio mas conta players `outside`, segue-se cada um: `/api/servers`
 → página de embed → `.m3u8` (directo ou através de um iframe, até 2 saltos). O `referer` do stream é a
-origem do embed. Onde o player externo estiver atrás de Turnstile/Cloudflare não há volta (fica
-`challenge` no `/health`); onde for um player simples, dá vídeo. Nada disto expõe hosts ou URLs no `/health`. Pelo IMDb id directo, sem
+origem do embed. Seguem-se também os scripts e endpoints da MESMA origem (ex.: `/api/script`). Se nada disso der e
+houver Chromium, entra o resolver por browser (ver abaixo). Nada disto expõe hosts ou URLs no `/health`. Pelo IMDb id directo, sem
 conversão TMDB para o vídeo. As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
 O `/health` (`beamcubeDiag`) usa a própria API deles (`/embed/{tipo}/{tmdb}.json`) para
 converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardados é
@@ -145,6 +147,23 @@ API pública, só filmes. A licença é declarada por quem carrega e **não é d
 1933 "domínio público"): só entram filmes com mais de 95 anos e a colecção curada
 `open-film-trust`, com a duração a bater certo com o TMDB. O MP4 vai directo para o leitor,
 sem proxy nem token. É `limited`: não conta para o estado do serviço nem para os alertas.
+
+### Resolver por browser (`providers/browser.js`)
+Último recurso, só para os players externos do Beamcube: há players que são aplicações
+JavaScript (Next.js, por vezes com um módulo Turnstile) e **só montam o endereço do vídeo
+quando o código corre** — não há nada para extrair do HTML nem dos scripts. Abre-se a página
+num Chromium headless e guarda-se o 1.º manifesto (`.m3u8`/`.mpd`) que ela pedir.
+
+- **Precisa do Chromium no servidor.** Sem ele (ou sem `playwright`) fica inerte e diz porquê
+  em `/health` → `beamcube.browser` (`disponivel`, `motivo`). Nunca parte a lista.
+- **Segurança:** o browser NÃO passa pelo `web` do `net.js`, por isso cada pedido dele é
+  interceptado e **recusado se o host for (ou resolver para) um IP privado** — a mesma regra do
+  `net.js` — e só se deixa passar http(s) (e `data:`/`blob:`). `test/browser_rede.test.js`
+  confirma que nada chega à rede local. Não regredir isto.
+- **Custo:** um browser por servidor, reaproveitado e fechado ao fim de `BROWSER_IDLE_MS` sem uso;
+  **uma resolução de cada vez** (fila), com tecto de `BROWSER_TIMEOUT_MS`. `BROWSER_RESOLVER=off` desliga.
+- O Turnstile pode na mesma recusar um browser headless: aí fica `browser:nada`.
+- Testado com Chromium a sério (`test/browser.test.js`): uma página que só pede o m3u8 por JS.
 
 ### Histórico (sem sucesso até agora)
 Atrás de Turnstile/Cloudflare, sem forma conhecida de passar sem um browser real: streamimdb.me,
@@ -281,6 +300,8 @@ Telegram, webhook — via `deploy/notify.js`.
 | `VIDROCK_SOFT_MS` / `VIDNEST_SOFT_MS` | `10000` / `6000` |
 | `VIDROCK_TIMEOUT_MS` / `VIDNEST_TIMEOUT_MS` | `15000` |
 | `BEAMCUBE_SOFT_MS` / `BEAMCUBE_TIMEOUT_MS` | `6000` / `12000` |
+| `BROWSER_RESOLVER` / `BROWSER_TIMEOUT_MS` / `BROWSER_IDLE_MS` | ligado se houver Chromium / `20000` / `60000` |
+| `CHROMIUM_PATH` | procura `/usr/bin/chromium`, `chromium-browser`, `google-chrome` |
 | `PREFETCH` / `NEXT_EPISODE` | ligados; `off` desliga |
 | `STREAM_PROBE*`, `STREAM_PREFER_LANG`, `STREAM_SPEED_LABEL` | ver `.env.example` |
 | `OPENSUBTITLES` / `_LANGS` / `_MAX` / `_TIMEOUT_MS` | ligado / `por,pob,eng` / `3` / `8000` |

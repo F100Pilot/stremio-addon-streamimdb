@@ -1,4 +1,5 @@
 'use strict';
+process.env.BROWSER_RESOLVER = 'off';   // o resolver por browser tem testes próprios
 process.env.OPENSUBTITLES = 'off';
 process.env.STREAM_PROBE = 'off';
 const test = require('node:test');

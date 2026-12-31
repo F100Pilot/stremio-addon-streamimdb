@@ -5,6 +5,7 @@ const { web, cdnHeaders } = require('../net');
 const { normalizeLang } = require('../langs');
 const { heightLabel } = require('./quality');
 const { registo } = require('./passos');
+const navegador = require('./browser');
 
 const API = 'https://fli.cx';
 const REF = 'https://embed.beamcube.top/';
@@ -144,13 +145,24 @@ async function resolverExterno(t, diag) {
   const lista = Array.isArray(sv.data?.sources) ? sv.data.sources : Array.isArray(sv.data) ? sv.data : [];
   const resumo = [];
   diag.extResumo = () => `ext[${sv.status}] ${resumo.join(' ')}`.trim();
+  const primeiro = [];
   for (const s of lista.slice(0, 3)) {
     const src = srcDe(s);
     const quem = palavra(s.kind) === 'string' ? palavra(s.name) : palavra(s.kind);
     if (!/^https?:/i.test(src)) { resumo.push(`${quem}:sem-src`); continue; }
+    primeiro.push(src);
     const got = await seguirEmbed(src);
     resumo.push(`${quem}:${got.resultado}`);
     if (got.url) return got;
+  }
+  // Último recurso: o player monta o endereço em JavaScript (aplicação Next.js, por
+  // vezes com Turnstile). Abre-se a página num browser e escuta-se o que ela pede.
+  if (primeiro.length) {
+    const est = navegador.estado();
+    if (!est.disponivel) { resumo.push(`browser:${est.motivo}`); return null; }
+    const viaBrowser = await navegador.resolve(primeiro[0], { ua: BEAM_UA, referer: REF });
+    resumo.push(`browser:${viaBrowser ? 'm3u8' : 'nada'}`);
+    if (viaBrowser) return viaBrowser;
   }
   return null;
 }
@@ -236,5 +248,5 @@ module.exports = {
     return r;
   },
   check,
-  stats: () => stats,
+  stats: () => ({ ...stats, browser: navegador.estado() }),
 };
