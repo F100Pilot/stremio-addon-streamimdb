@@ -37,6 +37,16 @@ async function fetchSubtitles(t) {
   } catch { return []; }
 }
 
+// Resumo estrutural de uma resposta JSON, para o /health: só nomes de campos (palavras
+// curtas) e contagens, nunca valores — sem títulos, URLs nem texto de terceiros.
+function forma(d, prof = 0) {
+  if (!d || typeof d !== 'object') return Array.isArray(d) ? '[]' : typeof d;
+  const arr = d.sources || d.source || d.streams || d.stream;
+  const keys = Object.keys(d).filter(k => /^\w{1,20}$/.test(k)).slice(0, 8).join(',');
+  const src = prof === 0 && Array.isArray(arr) && arr[0] ? ` src${forma(arr[0], 1)}` : '';
+  return `{${keys}}${Array.isArray(arr) ? `[${arr.length}]` : ''}${src}`;
+}
+
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
 async function tryBeamcube(t, diag = {}) {
   try {
@@ -47,16 +57,25 @@ async function tryBeamcube(t, diag = {}) {
     if (res.status === 404) return [];
     if (res.status !== 200 || !res.data || typeof res.data !== 'object') return null;
 
-    const src = Array.isArray(res.data.sources) ? res.data.sources[0] : null;
-    if (!src?.file) { diag.passo = 'sem sources'; return []; }
-    if (src.type && src.type !== 'hls') { diag.passo = `tipo ${src.type}`; return null; }
+    // A API já mudou o nome do campo noutras alturas: aceita-se file/url/link/src,
+    // e sources/source/streams/stream, para um só título não desaparecer por isso.
+    const lista = res.data.sources || res.data.source || res.data.streams || res.data.stream;
+    const arr = Array.isArray(lista) ? lista : (lista ? [lista] : []);
+    const fich = s => s && (s.file || s.url || s.link || s.src || s.playlist || '');
+    const ehHls = s => { const f = fich(s); return f && (s.type === 'hls' || s.kind === 'hls' || !s.type || /\.m3u8(\?|$)/i.test(f)); };
+    const src = arr.filter(ehHls).sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+    if (!src) {
+      // Só a forma da resposta (nomes de campos e contagem), nunca o conteúdo: o /health é público.
+      diag.passo = `sem sources ${forma(res.data)}`;
+      return [];
+    }
 
     diag.passo = 'ok';
     diag.altura = src.height || 0;
     const subtitles = await legendas;
     const quality = src.height ? heightLabel(src.height) : 'Auto';
     console.log(`[dc:beamcube] ✓ ${quality}`);
-    return [{ url: src.file, kind: 'hls', quality, referer: REF, subtitles }];
+    return [{ url: fich(src), kind: 'hls', quality, referer: REF, subtitles }];
   } catch (e) {
     diag.passo = `play ${e.response?.status || e.code || 'erro'}`;
     console.log(`[dc:beamcube] erro: ${e.message}`);

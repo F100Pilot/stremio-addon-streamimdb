@@ -418,3 +418,30 @@ test('Beamcube: lento não segura a lista, e não aparece sem vídeo', async () 
     if (chave === undefined) delete process.env.TMDB_API_KEY; else process.env.TMDB_API_KEY = chave;
   }
 });
+
+test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', async () => {
+  const d = require('../providers'), beam = d.get('Beamcube'), antes = web.get;
+  try {
+    // Campo `url` em vez de `file`, com `sources` → escolhe a maior altura.
+    web.get = async u => u.includes('/api/subs') ? { status: 200, data: { tracks: [] } }
+      : { status: 200, data: { sources: [{ url: 'https://cdn/a.m3u8', height: 720, type: 'hls' }, { url: 'https://cdn/b.m3u8', height: 1080 }] } };
+    let r = await beam.resolve({ imdbId: 'tt1', type: 'movie' });
+    assert.equal(r[0].url, 'https://cdn/b.m3u8'); assert.equal(r[0].quality, '1080p');
+
+    // `stream` (objecto único) com `link`.
+    web.get = async u => u.includes('/api/subs') ? { status: 200, data: { tracks: [] } }
+      : { status: 200, data: { stream: { link: 'https://cdn/c.m3u8' } } };
+    r = await beam.resolve({ imdbId: 'tt1', type: 'movie' });
+    assert.equal(r[0].url, 'https://cdn/c.m3u8');
+
+    // Só MP4: não é HLS → [] (não tem), e a forma vai para o /health sem URLs.
+    web.get = async u => u.includes('/api/subs') ? { status: 200, data: { tracks: [] } }
+      : { status: 200, data: { sources: [{ file: 'https://cdn/x.mp4', type: 'mp4', height: 1080 }], meta: {} } };
+    const diag = {};
+    r = await beam.resolve({ imdbId: 'tt1', type: 'movie' });
+    assert.deepEqual(r, []);
+    const forma = beam.stats().recentes[0].passo;
+    assert.match(forma, /^sem sources \{sources,meta\}\[1\] src\{file,type,height\}$/);
+    assert.doesNotMatch(forma, /cdn|mp4|http/);
+  } finally { web.get = antes; }
+});
