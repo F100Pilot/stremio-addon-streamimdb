@@ -509,4 +509,19 @@ test('Beamcube: segue o player externo até ao m3u8 (directo e via iframe); Turn
     assert.match(passo, /challenge/);
     assert.doesNotMatch(passo, /secreta|token|Z/);
   } finally { web.get = antes; }
+
+  // 4. Página sem m3u8 à vista: regista pistas (lib, caminhos de API, b64) sem host.
+  web.get = async u => {
+    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
+    if (u.includes('/api/servers')) return servers([{ kind: 'embed', name: 'P1', src: 'https://host-secreto.test/e?k=TOK' }]);
+    if (u.startsWith('https://host-secreto.test')) return html('<html><script src="jwplayer.js"></script><script>var k="QUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJD";fetch("/api/getSources?id=1")</script></html>');
+    if (u.includes('/api/play')) return play;
+    return { status: 404, data: {} };
+  };
+  try {
+    assert.deepEqual(await beam.resolve(base), []);
+    const passo = beam.stats().recentes[0].passo;
+    assert.match(passo, /nada\(/); assert.match(passo, /jwplayer/); assert.match(passo, /\/api\/getSources/); assert.match(passo, /b64/);
+    assert.doesNotMatch(passo, /host-secreto|TOK|\?k=/);
+  } finally { web.get = antes; }
 });

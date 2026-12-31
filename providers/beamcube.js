@@ -74,6 +74,22 @@ function acharM3u8(html, base) {
   return null;
 }
 
+// Pistas sanitizadas sobre uma página de embed, para perceber como carrega o vídeo
+// quando não há m3u8 à vista: biblioteca de player, caminhos de API que o JS chama
+// (identificadores de código, sem hosts), blobs base64 e iframes. Nunca valores nem URLs.
+function pistas(html) {
+  const p = [];
+  const lib = html.match(/jwplayer|playerjs|clappr|hls\.js|dplayer|video\.?js|artplayer|fluidplayer|plyr/i);
+  if (lib) p.push(lib[0].toLowerCase().replace(/[^\w]/g, ''));
+  const paths = [...new Set(html.match(/\/(?:api|sources?|stream|playlist|getsources?|getvideo|fetch|embed|e|play)[\w/-]{0,24}/gi) || [])].slice(0, 6);
+  if (paths.length) p.push(paths.join('|'));
+  if (/[A-Za-z0-9+/]{160,}={0,2}/.test(html)) p.push('b64');
+  if (/\batob\s*\(/.test(html)) p.push('atob');
+  if (/<iframe\b/i.test(html)) p.push('iframe');
+  p.push(`${Math.round(html.length / 1024)}k`);
+  return p.join(',');
+}
+
 // Segue uma página de embed até ao manifesto. `prof` limita os saltos de iframe.
 async function seguirEmbed(url, prof = 2) {
   let r;
@@ -98,7 +114,7 @@ async function seguirEmbed(url, prof = 2) {
       } catch { /* ignora */ }
     }
   }
-  return { resultado: 'nada' };
+  return { resultado: `nada(${pistas(html)})` };
 }
 
 // Pede a lista de servidores e tenta cada um até obter um manifesto.
