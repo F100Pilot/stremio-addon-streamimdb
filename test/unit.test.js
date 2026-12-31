@@ -454,24 +454,3 @@ test('Beamcube: aceita file/url/link e regista a forma quando não há HLS', asy
   } finally { web.get = antes; }
 });
 
-test('Beamcube: com players "outside", sonda /api/servers e a assinatura do src (sem URLs)', async () => {
-  const d = require('../providers'), beam = d.get('Beamcube'), antes = web.get;
-  web.get = async (u) => {
-    if (u.includes('/api/subs')) return { status: 200, data: { tracks: [] } };
-    if (u.includes('/api/servers')) return { status: 200, data: { sources: [{ kind: 'hls', name: 'FlixHQ', group: 'sub', src: 'https://cdn.secreta.example/live/x?token=ABC' }] } };
-    if (u.includes('cdn.secreta.example')) return { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' }, data: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n' };   // o src é um manifesto directo
-    if (u.includes('/api/play?')) return { status: 200, data: { sources: [], tracks: [], outside: 1 } };
-    return { status: 404, data: {} };
-  };
-  try {
-    const r = await beam.resolve({ imdbId: 'tt1', tmdbId: 99, type: 'movie' });
-    assert.deepEqual(r, [], 'o título continua a sair como "não tem" na lista');
-    await new Promise(res => setTimeout(res, 80));   // a sonda corre em segundo plano
-    const s = beam.stats().sonda;
-    assert.equal(s.serversStatus, 200);
-    const sv = s.servidores[0];
-    assert.equal(sv.kind, 'hls'); assert.equal(sv.name, 'FlixHQ'); assert.equal(sv.srcFmt, 'url');
-    assert.match(sv.resp, /^200 application\/vnd\.apple\.mpegurl hls$/, 'o src é um manifesto HLS directo');
-    assert.doesNotMatch(JSON.stringify(s), /secreta|token|ABC|\/live\//, 'nunca hosts, tokens nem URLs');
-  } finally { web.get = antes; }
-});

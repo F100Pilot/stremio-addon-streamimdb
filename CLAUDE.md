@@ -121,7 +121,9 @@ site e **roda**. A que está no código é a de Dez/2026; quando mudar, põe-se 
 `embed.beamcube.top` é a fachada pública do `fli.cx`: a API (`/api/play?id=tt...`) devolve
 o endereço do master HLS em claro, sem Turnstile nem cifra. Aceita o
 vídeo em `sources`/`source`/`streams`/`stream` e o campo `file`/`url`/`link`/`src`; se não houver
-HLS, o `/health` (`beamcube.recentes`) mostra a forma da resposta (só nomes de campos, sem URLs). Pelo IMDb id directo, sem
+HLS, o `/health` (`beamcube.recentes`) mostra a forma da resposta (só nomes de campos, sem URLs). Títulos que o
+`fli.cx` só tem por embed externo (`sources` vazio, `outside` só a contar players `kind:embed`) saem
+como "não tem": o `src` desses é uma página HTML de outro site, não um stream — não se resolve. Pelo IMDb id directo, sem
 conversão TMDB para o vídeo. As legendas vêm separadas (`/api/subs?...`) e já são `.vtt`.
 O `/health` (`beamcubeDiag`) usa a própria API deles (`/embed/{tipo}/{tmdb}.json`) para
 converter TMDB → IMDb e testar o caminho todo. O `name` nos endereços guardados é

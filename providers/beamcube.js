@@ -50,57 +50,6 @@ function forma(d, prof = 0) {
   return `{${parts.join(',')}}`;
 }
 
-// Sondagem de diagnóstico: quando a API não dá vídeo próprio mas conta players
-// "outside", tenta-se descobrir qual é a chamada que os traz. Só corre no servidor
-// (que alcança o fli.cx), uma vez por título a cada 10 min, e regista no /health
-// apenas o caminho tentado (escolhido por nós), o status e a FORMA da resposta —
-// nunca valores, URLs, hosts ou texto de terceiros.
-const sondados = new Map();
-const palavra = (v, re = /^[\w .-]{1,24}$/) => (typeof v === 'string' && re.test(v) ? v : typeof v);
-const srcDe = s => s && (s.src || s.url || s.file || s.link || s.playlist || '');
-
-// Assinatura da resposta de um `src`: diz se é manifesto, embed ou outra coisa, sem
-// o corpo, o host nem a URL — só status, content-type e o tipo pelo início do corpo.
-async function assinatura(url) {
-  try {
-    const r = await web.get(url, {
-      headers: { ...cdnHeaders(REF), 'User-Agent': BEAM_UA }, timeout: 5000,
-      responseType: 'text', transformResponse: x => x, validateStatus: () => true, maxContentLength: 2 * 1024 * 1024,
-    });
-    const b = String(r.data || '').trimStart().slice(0, 300);
-    const ct = String(r.headers?.['content-type'] || '').split(';')[0];
-    const tipo = /^#EXTM3U/.test(b) ? 'hls' : /^(<MPD|<\?xml)/.test(b) ? 'dash'
-      : /^<(!doctype|html)/i.test(b) ? 'html' : /^[{[]/.test(b) ? 'json' : 'outro';
-    return `${r.status} ${ct || '?'} ${tipo}`;
-  } catch (e) { return String(e.code || 'erro'); }
-}
-
-// Quando há players "outside" mas nenhum vídeo próprio: pede-se a lista de servidores
-// (/api/servers) e, para cada um, vê-se o que o seu `src` devolve. Assim sabe-se se é um
-// manifesto directo (que se pode ligar) ou um embed de outro site (que não compensa).
-// Corre só no servidor, uma vez por título a cada 10 min, e regista no /health apenas
-// tipos e assinaturas — nunca URLs, hosts, tokens nem títulos.
-function sondaOutside(t, n) {
-  const id = `${t.imdbId}:${t.season || ''}:${t.episode || ''}`;
-  if (Date.now() - (sondados.get(id) || 0) < 10 * 60 * 1000) return;
-  sondados.set(id, Date.now());
-  if (sondados.size > 50) sondados.clear();
-  (async () => {
-    const sv = await web.get(`${API}/api/servers?${query(t)}`, { headers: HEADERS, timeout: 5000, validateStatus: () => true });
-    const lista = Array.isArray(sv.data?.sources) ? sv.data.sources : Array.isArray(sv.data) ? sv.data : [];
-    const servidores = [];
-    for (const s of lista.slice(0, 4)) {
-      const src = srcDe(s);
-      const fmt = /\.m3u8(\?|$)/i.test(src) ? 'm3u8' : /\.mp4(\?|$)/i.test(src) ? 'mp4' : /^https?:/i.test(src) ? 'url' : '?';
-      servidores.push({
-        kind: palavra(s.kind), name: palavra(s.name), group: palavra(s.group),
-        srcFmt: fmt, resp: /^https?:/i.test(src) ? await assinatura(src) : 'sem src',
-      });
-    }
-    stats.sonda = { n, at: new Date().toISOString(), serversStatus: sv.status, servidores };
-  })().catch(e => { stats.sonda = { n, at: new Date().toISOString(), erro: e.code || e.message }; });
-}
-
 // [stream] se abriu, [] se não tem, null se falhou (vale a pena repetir).
 async function tryBeamcube(t, diag = {}) {
   try {
@@ -121,9 +70,6 @@ async function tryBeamcube(t, diag = {}) {
     if (!src) {
       // Só a forma da resposta (nomes de campos e contagem), nunca o conteúdo: o /health é público.
       diag.passo = `sem sources ${forma(res.data)}`;
-      // Há players "outside" mas nenhum vídeo próprio: sonda-se como chegar a eles.
-      const n = Number(res.data.outside) || 0;
-      if (n > 0) sondaOutside(t, n);
       return [];
     }
 
