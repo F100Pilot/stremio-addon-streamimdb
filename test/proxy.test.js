@@ -5,6 +5,7 @@ process.env.ALLOW_PRIVATE = '1';
 process.env.HEALTH_CHECK_INTERVAL_MS = '0';
 process.env.ACESSOS_LOG = require('path').join(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'acessos-')), 'a.log');
 process.env.PROXY_SECRET = process.env.SECRET_PARA_TESTE = 'segredo-de-teste';
+process.env.SEG_HEDGE_MS = '300';   // a CDN falsa pendura o 1.º pedido de propósito
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
@@ -17,6 +18,7 @@ const KEY = crypto.randomBytes(16);
 const SRT = '1\r\n00:00:01,000 --> 00:00:02,500\r\nAjudá-la não é fácil\r\n';
 let cdn, C, B, sign, falhas = 0;
 const pedidos = [], renovacoes = [], vezes = {};
+const pendurados = [];   // respostas que a CDN falsa nunca fecha
 
 const livre = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const get = (url, headers = {}, method = 'GET') => fetch(url, { headers, method }).then(async r => ({ status: r.status, h: r.headers, buf: Buffer.from(await r.arrayBuffer()) }));
@@ -36,6 +38,10 @@ before(async () => {
       const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range || '');
       if (m) { res.writeHead(206, { 'Content-Range': `bytes ${m[1]}-${m[2]}/${SEG.length}`, 'Content-Type': 'text/html' }); return res.end(SEG.subarray(+m[1], +m[2] + 1)); }
       return ok('text/html', SEG);
+    }
+    if (u.pathname === '/pendurado') {   // 1.º pedido fica pendurado; os seguintes respondem
+      if (!vezes.pendurado) { vezes.pendurado = 1; pendurados.push(res); return; }
+      return ok('video/mp2t', SEG);
     }
     if (u.pathname === '/gz-forcado') return ok('text/html', zlib.gzipSync(SEG), { 'Content-Encoding': 'gzip' });
     if (u.pathname === '/instavel') { if (falhas++ === 0) { res.writeHead(503); return res.end(); } return ok('video/mp2t', SEG); }
@@ -334,4 +340,13 @@ test('/plays guarda o princípio E o fim de uma reprodução longa', async () =>
   const ultimo = p.passos[p.passos.length - 1];
   assert.equal(ultimo.rota, 'seg'); assert.equal(ultimo.status, 200, 'o fim fica, com o resultado');
   assert.ok(s1);
+});
+
+test('um pedido pendurado na CDN não pára o vídeo: o hedge traz o segmento', async () => {
+  const t0 = Date.now();
+  const r = await get(seg(C + '/pendurado'));
+  assert.equal(r.status, 200);
+  assert.equal(r.buf.length, SEG.length, 'o segmento chega inteiro');
+  assert.ok(Date.now() - t0 < 4000, `demorou ${Date.now() - t0}ms — o hedge não actuou`);
+  assert.equal(pendurados.length, 1, 'o 1.º pedido ficou mesmo pendurado');
 });

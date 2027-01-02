@@ -244,22 +244,71 @@ function contaSegmento(referer, codigos, ok, espera) {
 // 5xx antes do primeiro byte tenta-se mais uma vez. Um 429 (pedidos a mais) só se
 // repete nas fontes com `pauses429`, depois de esperar o que a CDN pedir.
 const MAX_ESPERA = 8000;
+
+// Há CDNs que deixam um pedido pendurado 20-30 s e respondem logo ao seguinte: o leitor
+// desistia, repetia, e o vídeo parava (visto no /plays em 02/01/2027, Beamcube, com a
+// medição a dar 50x tempo real — não era falta de banda, era o pedido pendurado).
+// Se não houver resposta em SEG_HEDGE_MS, faz-se outro em paralelo e fica o primeiro que
+// responder; os outros são abortados e o corpo deitado fora. O `hedged` do net.js não
+// serve aqui: partilha um AbortController e destruiria o stream vencedor.
+const SEG_HEDGE_MS = parseInt(process.env.SEG_HEDGE_MS, 10) || 5000;
+async function comHedge(ask, ms) {
+  const abertos = [];
+  const tentar = () => {
+    const ctl = new AbortController();
+    const reg = { ctl };
+    abertos.push(reg);
+    return ask(ctl.signal).then(r => { reg.r = r; if (reg.descartar) r.data?.destroy?.(); return reg; });
+  };
+  const ganhar = vencedor => {
+    for (const reg of abertos) {
+      if (reg === vencedor) continue;
+      reg.descartar = true;
+      reg.ctl.abort();
+      reg.r?.data?.destroy?.();
+    }
+    return vencedor.r;
+  };
+  const primeira = tentar();
+  let timer;
+  const prazo = new Promise(ok => { timer = setTimeout(ok, ms); if (timer.unref) timer.unref(); });
+  try {
+    // Uma falha RÁPIDA (404, 429, rede) falha já: quem decide repetir é o proxyMedia.
+    // Só o silêncio é que merece um pedido a dobrar.
+    const cedo = await Promise.race([
+      primeira.then(reg => ({ reg }), erro => ({ erro })),
+      prazo.then(() => null),
+    ]);
+    if (cedo) {
+      if (cedo.erro) throw cedo.erro;
+      return ganhar(cedo.reg);
+    }
+    return ganhar(await Promise.any([primeira, tentar()]));
+  } catch (e) {
+    throw e.errors?.[0] || e;
+  } finally { clearTimeout(timer); }
+}
+
 async function proxyMedia(req, res, url, referer) {
   let up;
   const codigos = [];
-  const pausas = [...(sources.get(fontePorRef.get(origem(referer)))?.pauses429 || [])];
+  const fonte = sources.get(fontePorRef.get(origem(referer)));
+  const pausas = [...(fonte?.pauses429 || [])];
+  // Numa CDN que já limita o ritmo (429), um pedido a dobrar só piorava.
+  const hedgeMs = pausas.length || req.method === 'HEAD' ? 0 : SEG_HEDGE_MS;
   let retryAfter = 0;
   for (let tentativa = 1; ; tentativa++) {
     try {
-      up = await web.request({
+      const pedir = signal => web.request({
         method: req.method, url,
         headers: {
           ...cdnHeaders(referer),
           ...(req.headers.range ? { Range: req.headers.range } : {}),
           'Accept-Encoding': 'identity',
         },
-        timeout: 30000, responseType: 'stream', decompress: false,
+        timeout: 30000, responseType: 'stream', decompress: false, signal,
       });
+      up = hedgeMs ? await comHedge(pedir, hedgeMs) : await pedir();
       break;
     } catch (e) {
       const status = e.response?.status;
