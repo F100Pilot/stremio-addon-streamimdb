@@ -7,7 +7,10 @@
 const crypto = require('crypto');
 
 const MAX_PLAYS = 25;
-const MAX_STEPS = 24;
+// Guardam-se os primeiros passos (como arrancou) E os últimos: era no fim que o
+// registo parava, e é aí que o vídeo pára — o momento da avaria ficava invisível.
+const INICIO = 6;
+const MAX_STEPS = 30;
 const GAP_MS = 5 * 60 * 1000;
 // O /plays é público e o User-Agent é o que o visitante quiser: só saem nomes conhecidos.
 const LEITOR = /\b(Stremio|Nuvio|ExoPlayerLib|ExoPlayer|Media3|LibVLC|VLC|libmpv|mpv|Lavf|AppleCoreMedia|Infuse|Kodi|okhttp|Dalvik|Edg|Firefox|Chrome|Safari|curl|node|axios)(?:\/(\d[\d.]{0,15}))?/gi;
@@ -74,7 +77,8 @@ function middleware(req, res, next) {
     if (plays.length > MAX_PLAYS) plays.pop();
   }
   play.ultimo = agora;
-  if (play.passos.length >= MAX_STEPS) { play.mais++; return next(); }
+  // Cheio: deita-se fora o mais antigo do meio, nunca o fim.
+  if (play.passos.length >= MAX_STEPS) { play.passos.splice(INICIO, 1); play.mais++; }
 
   if (ficheiro) {
     if (!play.vistos.includes(ficheiro)) play.vistos.push(ficheiro);

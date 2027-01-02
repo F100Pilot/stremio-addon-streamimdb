@@ -320,3 +320,18 @@ test('registo privado de acessos: hora, título e resultado, sem IPs nem chave',
     assert.ok(fs.statSync(f).size < 200, 'não cresce sem fim'); assert.ok(fs.existsSync(f.replace('.log', '.antigo.log')));
   } finally { delete process.env.ACCESS_KEY; Date.now = relogio; }
 });
+
+test('/plays guarda o princípio E o fim de uma reprodução longa', async () => {
+  const quem = { 'cf-connecting-ip': '198.51.100.7', 'user-agent': 'VLC/9.9.9' };
+  const m = (await get(hls(C + '/playlist/1', { f: 'VixSrc' }), quem)).buf.toString();
+  const v = (await get(m.split('\n').find(l => l.startsWith('http')), quem)).buf.toString();
+  const s1 = v.split('\n').filter(l => l.startsWith('http'))[0];
+  for (let i = 0; i < 40; i++) await get(seg(C + `/v/000${i % 4}-1.html?n=${i}`), quem);
+  const p = JSON.parse(await text(B + '/plays')).find(x => x.passos[0].ua === 'VLC/9.9.9');
+  assert.ok(p.mais > 0, 'conta os que caíram');
+  assert.ok(p.passos.length <= 30 && p.passos.length >= 29, `tamanho ${p.passos.length}`);
+  assert.equal(p.passos[0].detalhe, 'MASTER', 'o princípio fica');
+  const ultimo = p.passos[p.passos.length - 1];
+  assert.equal(ultimo.rota, 'seg'); assert.equal(ultimo.status, 200, 'o fim fica, com o resultado');
+  assert.ok(s1);
+});
